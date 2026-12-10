@@ -19,6 +19,7 @@ SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 IMAGE = re.compile(r"img-[a-f0-9]{32}\.(?:jpg|png|gif|webp)")
 SHA = re.compile(r"[a-f0-9]{64}")
 WELCOME = "5a3ea3e2154735d5cc4743398ed4e0da0a3fdb6b4d935b71d4f666aa2d08b539"
+WELCOME_WITHOUT_CATEGORY = "7d555997398951574d15eea17be2e2c0838460cf2febf2ff88644ede5d1c9087"
 RECEIPT = Path("static/studio-receipts.json")
 MAX_IMAGE = 8 * 1024 * 1024
 
@@ -74,8 +75,9 @@ def file_digest(path):
 
 
 def validate_markdown(slug, text, assets, checksum):
-    # Preserve the exact pre-studio welcome page, including its original date and YAML list.
-    if slug == "welcome" and checksum == WELCOME and not assets:
+    # The legacy page keeps its timestamp and plain YAML slug when the original
+    # 随笔 category is removed. Only those two complete byte sequences qualify.
+    if slug == "welcome" and checksum in (WELCOME, WELCOME_WITHOUT_CATEGORY) and not assets:
         return
     require(text.startswith("---\n"), "Missing studio front matter")
     header, boundary, body = text[4:].partition("\n---\n")
@@ -133,11 +135,45 @@ def is_image(name, data):
     return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
 
 
+def prepare_deletion(root, article, previous):
+    slug, revision = article["id"], article["revision"]
+    require(set(article) == {"id", "revision", "deleted", "baseSha256"} and article["deleted"] is True,
+            "Invalid deletion record")
+    base = article["baseSha256"]
+    require(base is None or (slug == "welcome" and base == WELCOME), "Unknown deletion seed")
+    record = {"revision": revision, "deleted": True}
+    if previous == record:
+        return None, []
+    require(not previous or (not previous.get("deleted") and revision > previous["revision"]),
+            f"{slug}: deletion revision changed in place or regressed")
+    bundle = Path("content/post") / slug
+    # A deletion may arrive before the first scheduled import. Ownership then
+    # extends only to the explicitly fingerprinted, pre-studio welcome source.
+    owned = {"index.md": previous["markdownSha256"] if previous else base}
+    if previous:
+        owned.update({name: meta["sha256"] for name, meta in previous["assets"].items()})
+    elif checked_path(root, bundle.with_suffix(".md")).exists():
+        raise Conflict(f"{slug}: unmanaged article occupies this address; deletion withheld")
+    edits = []
+    for name, expected in owned.items():
+        target = bundle / name
+        actual = file_digest(checked_path(root, target))
+        if actual is None:
+            continue
+        if actual != expected:
+            raise Conflict(f"{slug}: {name} differs from the last studio version; deletion withheld")
+        edits.append((target, actual, None))
+    return record, edits
+
+
 def prepare_article(root, staging, article, previous, download):
     slug = article["id"]
     revision = article.get("revision")
-    text = article.get("markdown")
     require(type(revision) is int and revision >= 1, "Invalid publication revision")
+    if "deleted" in article:
+        return prepare_deletion(root, article, previous)
+    require(not (previous and previous.get("deleted")), f"{slug}: deleted publication ID cannot be reused")
+    text = article.get("markdown")
     require(isinstance(text, str) and len(text.encode()) <= 1024 * 1024, "Invalid Markdown size")
     content = text.encode()
     checksum = digest(content)
@@ -201,9 +237,15 @@ def read_receipt(path):
             and isinstance(payload.get("publications"), dict), "Invalid studio receipt")
     for slug, record in payload["publications"].items():
         require(valid_slug(slug) and isinstance(record, dict) and type(record.get("revision")) is int
-                and record["revision"] > 0 and matches(SHA, record.get("markdownSha256")), "Invalid receipt entry")
-        require(isinstance(record.get("assets"), dict), "Invalid receipt assets")
-        asset_map([{"filename": name, **item} for name, item in record["assets"].items()])
+                and record["revision"] > 0, "Invalid receipt entry")
+        if "deleted" in record:
+            require(record["deleted"] is True and set(record) == {"revision", "deleted"}, "Invalid deletion receipt")
+            continue
+        require(matches(SHA, record.get("markdownSha256")), "Invalid receipt Markdown digest")
+        assets = record.get("assets")
+        require(isinstance(assets, dict) and all(isinstance(item, dict) and set(item) == {"size", "sha256"}
+                                                 for item in assets.values()), "Invalid receipt assets")
+        asset_map([{**item, "filename": name} for name, item in assets.items()])
     return payload
 
 

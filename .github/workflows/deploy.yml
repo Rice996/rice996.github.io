@@ -84,6 +84,7 @@ jobs:
             export HUGO_TITLE="$BLOG_TITLE"
           fi
           hugo \
+            --cleanDestinationDir \
             --gc \
             --minify \
             --baseURL "${{ steps.pages.outputs.base_url }}/" \

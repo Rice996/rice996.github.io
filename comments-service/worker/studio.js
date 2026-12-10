@@ -29,10 +29,10 @@ export const studioHTML = `<!doctype html>
 <div class="cover-box"><span>文章封面</span><img id="cover-img" alt="当前封面" hidden><div><button type="button" id="cover">选择封面图片</button> <button id="remove-cover" type="button" class="text" hidden>移除</button></div></div></div>
 <div class="taxonomy"><div id="categories"></div><div id="tags"></div></div>
 </fieldset></form>
-<div id="publication" class="publication"><span id="pub-state" role="status"></span> <a id="live" target="_blank" rel="noopener" hidden>阅读已上线文章 ↗</a></div>
+<div id="publication" class="publication"><div><span id="pub-state" role="status"></span> <a id="live" target="_blank" rel="noopener" hidden>阅读已上线文章 ↗</a></div><button type="button" class="danger" id="delete-article">删除文章</button></div>
 </div><p id="notice" role="alert"></p><a id="signin" href="/studio" hidden>重新登录写作室</a>
 </section></main>
 <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
-<dialog id="term-dialog" aria-labelledby="term-heading"><h2 id="term-heading">管理分类和标签</h2><div id="term-manager"></div><p id="term-status" role="status"></p><button type="button" id="close-terms">完成</button></dialog>
+<dialog id="term-dialog" aria-labelledby="term-heading"><h2 id="term-heading">管理分类和标签</h2><p>这里的删除会移除所有文章中的关联。只想调整一篇文章时，请在编辑页取消勾选。</p><div id="term-manager"></div><p id="term-status" role="status"></p><button type="button" id="close-terms">完成</button></dialog>
 <script>${previewScript}
 ${studioClient}</script></body></html>`;

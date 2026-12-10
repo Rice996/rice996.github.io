@@ -35,17 +35,18 @@ export const studioClient = String.raw`
   function setLock(value) {
     busy = value;
     $('fields').disabled = value;
-    $('new').disabled = $('manage').disabled = $('publish').disabled = value;
+    $('new').disabled = $('manage').disabled = $('publish').disabled = $('delete-article').disabled = value;
     $('copy').disabled = $('discard').disabled = value;
     for (const button of $('posts').querySelectorAll('button')) button.disabled = value;
+    for (const field of $('term-dialog').querySelectorAll('input, button')) field.disabled = value;
     updateSave();
   }
-  async function exclusive(task) {
+  async function exclusive(task, report = notice) {
     if (busy) return;
-    if (termBusy) { notice('正在添加分类或标签，请稍后再试。'); return; }
+    if (termBusy) { report('正在添加分类或标签，请稍后再试。'); return; }
     setLock(true); notice();
     try { await task(); }
-    catch (error) { notice(error.message); }
+    catch (error) { report(error.message); }
     finally { setLock(false); }
   }
   function articleSummary(row) {
@@ -181,14 +182,103 @@ export const studioClient = String.raw`
   }
   async function open(id) { show((await request(articleURL(id))).article); }
   async function create() { return (await request(endpoint + '/articles','POST',{})).article; }
+  function clearEditor() {
+    clearTimeout(timer);
+    article = null;
+    saved = edited = 0;
+    conflict = failed = false;
+    $('editor').reset();
+    $('work').hidden = true;
+    $('intro').hidden = false;
+    $('intro-text').textContent = library.articles.length
+      ? '从目录选择一篇文章继续写作。'
+      : '点击「写文章」开始一篇新草稿。';
+    $('live').removeAttribute('href');
+    $('cover-img').removeAttribute('src');
+    $('preview').replaceChildren();
+    libraryUI();
+    showTerms();
+  }
+  function deleteArticle() {
+    if (busy || termBusy || !article) return;
+    if (conflict) { notice('请先处理版本冲突，再删除文章。'); return; }
+    const title = $('title').value.trim() || '无标题草稿';
+    const confirmedPublication = article.publishedRevision;
+    const effect = confirmedPublication
+      ? '草稿会从写作室删除，公开文章会在博客下次同步后下线。'
+      : '这篇私人草稿将从写作室删除。';
+    if (!window.confirm('删除《' + title + '》？\n\n' + effect + '此操作无法撤销。')) return;
+    exclusive(async () => {
+      await flush();
+      const id = article.id;
+      let result;
+      try {
+        result = await request(articleURL(id), 'DELETE', {
+          revision: article.revision,
+          publishedRevision: confirmedPublication
+        });
+      } catch (error) {
+        if (error.status === 409) { conflict = true; updateSave(); }
+        throw error;
+      }
+      library.articles = library.articles.filter(row => row.id !== id);
+      clearEditor();
+      const done = result.wasPublished
+        ? '《' + title + '》已从写作室删除，公开页面将在博客同步后下线。'
+        : '已删除草稿《' + title + '》。';
+      if (library.articles.length) {
+        try { await open(library.articles[0].id); }
+        catch { notice(done + '请从目录打开下一篇文章。'); return; }
+      }
+      notice(done);
+      requestAnimationFrame(() => $('new').focus());
+    });
+  }
+  function deleteTerm(kind, name) {
+    if (busy || termBusy) return;
+    const label = kinds[kind] + '「' + name + '」';
+    const report = message => { $('term-status').textContent = message; };
+    if (conflict) { report('请先返回编辑页处理版本冲突，再删除' + kinds[kind] + '。'); return; }
+    if (!window.confirm('删除' + label + '？\n\n所有文章都会移除这个' + kinds[kind] + '，文章正文会保留。公开页面将在博客同步后更新。')) return;
+    exclusive(async () => {
+      await flush();
+      const id = article?.id;
+      const result = await request(endpoint + '/terms', 'DELETE', {kind, name});
+      for (const key of Object.keys(kinds)) library[key] = result[key];
+      if (article) article[kind] = article[kind].filter(term => term !== name);
+      showTerms();
+      try {
+        const catalog = await request(endpoint);
+        Object.assign(library, catalog);
+        if (id && catalog.articles.some(row => row.id === id)) await open(id);
+        else clearEditor();
+      } catch {
+        libraryUI();
+        report('已删除' + label + '。目录刷新失败，请重新打开写作室查看最新版本。');
+        return;
+      }
+      report('已删除' + label + '。');
+      requestAnimationFrame(() => $('close-terms').focus());
+    }, report);
+  }
   function termControls(kind, manager) {
     const group = document.createDocumentFragment();
     const title = node(manager ? 'h3':'span',kinds[kind]); group.append(title);
-    const options = node('div'); options.className = 'term-list';
+    const options = node(manager ? 'ul' : 'div'); options.className = manager ? 'managed-terms' : 'term-list';
     const names = Array.from(new Set([...library[kind],...(manager || !article ? [] : article[kind])]));
-    if (!names.length) options.append(node('small','暂无' + kinds[kind]));
+    if (!names.length) options.append(node(manager ? 'li' : 'small','暂无' + kinds[kind]));
     for (const name of names) {
-      if (manager) { options.append(node('span',name)); continue; }
+      if (manager) {
+        const row = node('li');
+        const remove = node('button','删除');
+        remove.type = 'button';
+        remove.className = 'danger';
+        remove.setAttribute('aria-label','删除' + kinds[kind] + '「' + name + '」');
+        remove.addEventListener('click',() => deleteTerm(kind,name));
+        row.append(node('span',name),remove);
+        options.append(row);
+        continue;
+      }
       const label = node('label'), box = node('input'); box.type='checkbox'; box.checked=article[kind].includes(name);
       box.addEventListener('change',()=>{
         article[kind] = box.checked ? [...new Set([...article[kind],name])] : article[kind].filter(n=>n !== name);
@@ -268,6 +358,7 @@ export const studioClient = String.raw`
   $('insert-img').onclick=()=>chooseFile('body'); $('cover').onclick=()=>chooseFile('cover');
   $('remove-cover').onclick=()=>{article.cover='';coverUI();touch();};
   $('new').onclick=()=>exclusive(async()=>{await flush();show(await create());requestAnimationFrame(()=>$('title').focus());});
+  $('delete-article').onclick=deleteArticle;
   $('publish').onclick=()=>exclusive(async()=>{
     if(!$('title').value.trim() || !$('body').value.trim()) throw Error('请先填写文章标题和正文，再发布。');
     await flush();

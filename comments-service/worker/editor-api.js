@@ -5,7 +5,7 @@ const ARTICLE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DOC_BYTES = 512 * 1024;
 const IMAGE_BYTES = 8 * 1024 * 1024;
 const articleColumns = `d.id,d.doc,d.revision,COALESCE(p.revision,0) AS publishedRevision`;
-const articleJoin = "FROM studio_drafts d LEFT JOIN studio_publications p ON d.id=p.id";
+const articleJoin = "FROM studio_drafts d LEFT JOIN studio_publications p ON d.id=p.id WHERE d.deleted=0";
 const welcome = {
     title: "开站说明", description: "这个博客用来记录日常的想法和心得。", date: "2026-12-10",
     categories: ["随笔"], tags: [], cover: "",
@@ -82,8 +82,8 @@ async function ensureWelcome(db) {
     if (await db.prepare("SELECT id FROM studio_drafts WHERE id='welcome'").first()) return;
     await db.batch([
         db.prepare("INSERT OR IGNORE INTO studio_drafts(id,revision,doc) VALUES ('welcome',1,?)").bind(JSON.stringify(welcome)),
-        db.prepare("INSERT OR IGNORE INTO studio_publications(id,revision,markdown,assets,base_sha256) VALUES ('welcome',1,?,'[]',?)")
-            .bind(welcomeMarkdown, welcomeHash),
+        db.prepare("INSERT OR IGNORE INTO studio_publications(id,revision,markdown,assets,base_sha256,taxonomy) VALUES ('welcome',1,?,'[]',?,?)")
+            .bind(welcomeMarkdown, welcomeHash, indexTaxonomy(welcomeMarkdown)),
         db.prepare("INSERT OR IGNORE INTO studio_terms(kind,name) VALUES ('categories','随笔')"),
     ]);
 }
@@ -93,13 +93,13 @@ function decodeArticle(row) {
 }
 
 async function loadDraft(db, id) {
-    const row = await db.prepare(`SELECT ${articleColumns} ${articleJoin} WHERE d.id=?`).bind(id).first();
+    const row = await db.prepare(`SELECT ${articleColumns} ${articleJoin} AND d.id=?`).bind(id).first();
     if (!row) throw new RequestError(404, "没有找到这篇文章。");
     return decodeArticle(row);
 }
 
 async function allTerms(db) {
-    const rows = await db.prepare("SELECT kind,name FROM studio_terms ORDER BY name").all();
+    const rows = await db.prepare("SELECT kind,name FROM studio_terms WHERE deleted=0 ORDER BY name").all();
     const terms = { categories: [], tags: [] };
     for (const row of rows.results) terms[row.kind].push(row.name);
     return terms;
@@ -112,14 +112,17 @@ async function saveDraft(db, id, fields) {
     if (new TextEncoder().encode(encoded).length > DOC_BYTES) throw new RequestError(413, "单篇文章内容超过 512 KiB。");
     const update = db.prepare(`
         UPDATE studio_drafts SET revision=revision+(doc<>?1),doc=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE id=?2 AND revision=?3 RETURNING id
+        WHERE id=?2 AND revision=?3 AND deleted=0
+          AND NOT EXISTS (SELECT 1 FROM studio_terms t, json_each(?1,'$.' || t.kind) v
+                          WHERE t.deleted=1 AND v.value=t.name)
+        RETURNING id
     `).bind(encoded, id, expected);
     const remember = db.prepare(`
         INSERT OR IGNORE INTO studio_terms(kind,name)
         SELECT t.key,v.value FROM studio_drafts d,json_each(d.doc) t,json_each(d.doc,'$.'||t.key) v
-        WHERE d.id=? AND t.key IN ('categories','tags')
+        WHERE d.id=? AND d.deleted=0 AND t.key IN ('categories','tags')
     `).bind(id);
-    const read = db.prepare(`SELECT ${articleColumns} ${articleJoin} WHERE d.id=?`).bind(id);
+    const read = db.prepare(`SELECT ${articleColumns} ${articleJoin} AND d.id=?`).bind(id);
     const [changed, , result] = await db.batch([update, remember, read]);
     if (!result.results.length) throw new RequestError(404, "没有找到这篇文章。");
     if (!changed.results.length) throw conflict();
@@ -134,6 +137,118 @@ function serializeMarkdown(article) {
     if (article.cover) metadata.image = article.cover;
     const lines = Object.entries(metadata).map(([key, value]) => key + ": " + JSON.stringify(value));
     return "---\n" + lines.join("\n") + "\n---\n\n" + article.body + (article.body.endsWith("\n") ? "" : "\n");
+}
+
+// Studio produces one-line JSON arrays. The original welcome article uses a YAML list.
+// Retain the exact field text to edit only that field, preserving published bodies and dates.
+function indexTaxonomy(markdown) {
+    const lines = markdown.split("\n---\n", 1)[0].split("\n");
+    const index = {};
+    for (const kind of ["categories", "tags"]) {
+        const pos = lines.findIndex(line => line.startsWith(kind + ":"));
+        index[kind] = [];
+        if (pos < 0) continue;
+        let end = pos + 1;
+        const value = lines[pos].slice(kind.length + 1).trim();
+        if (value) {
+            index[kind] = JSON.parse(value);
+        } else {
+            while (end < lines.length && /^\s+- /.test(lines[end])) {
+                index[kind].push(lines[end++].trim().slice(2));
+            }
+        }
+        index[kind + "Line"] = lines.slice(pos, end).join("\n");
+    }
+    return JSON.stringify(index);
+}
+
+async function indexLegacyPublications(db) {
+    // Only pre-migration rows need indexing. Read their small headers, never the bodies;
+    // a simultaneous publish supplies its own index in the same write as its snapshot.
+    while (true) {
+        const { results } = await db.prepare(`
+            SELECT p.id,p.revision,substr(p.markdown,1,instr(p.markdown,char(10)||'---'||char(10))) AS header
+            FROM studio_publications p JOIN studio_drafts d ON d.id=p.id
+            WHERE p.taxonomy IS NULL AND d.deleted=0 LIMIT 40
+        `).all();
+        if (!results.length) return;
+        await db.batch(results.map(row => db.prepare(
+            "UPDATE studio_publications SET taxonomy=? WHERE id=? AND revision=? AND taxonomy IS NULL"
+        ).bind(indexTaxonomy(row.header), row.id, row.revision)));
+    }
+}
+
+async function deleteTerm(db, kind, name) {
+    await indexLegacyPublications(db);
+    const key = "$." + kind;
+    // Compare against both versions: removing a public-only term also invalidates open
+    // draft editors. A previously dirty article stays ahead of its public revision.
+    const updateDrafts = db.prepare(`
+        UPDATE studio_drafts AS d SET revision=revision+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+            doc=json_set(doc,?1,json((SELECT json_group_array(value) FROM json_each(d.doc,?1) WHERE value<>?2)))
+        WHERE deleted=0 AND (
+            EXISTS (SELECT 1 FROM json_each(d.doc,?1) WHERE value=?2)
+            OR EXISTS (SELECT 1 FROM studio_publications p,json_each(p.taxonomy,?1) v WHERE p.id=d.id AND v.value=?2))
+    `).bind(key, name);
+    const updatePublic = db.prepare(`
+        WITH changes AS MATERIALIZED (
+            SELECT p.id, instr(p.markdown,char(10)||'---'||char(10)) AS headerEnd,
+                json_extract(p.taxonomy,?3) AS oldLine,
+                (SELECT json_group_array(value) FROM json_each(p.taxonomy,?1) WHERE value<>?2) AS remaining
+            FROM studio_publications p
+            WHERE EXISTS (SELECT 1 FROM json_each(p.taxonomy,?1) WHERE value=?2)
+        )
+        UPDATE studio_publications AS p SET revision=p.revision+1,
+            markdown=replace(substr(p.markdown,1,c.headerEnd),char(10)||c.oldLine||char(10),
+                char(10)||?4||': '||c.remaining||char(10))||substr(p.markdown,c.headerEnd+1),
+            taxonomy=json_set(p.taxonomy,?1,json(c.remaining),?3,?4||': '||c.remaining)
+        FROM changes c WHERE p.id=c.id
+    `).bind(key, name, key + "Line", kind);
+    // Reservation blocks stale editors from recreating this term. An explicit create
+    // can reactivate it. The catalog and both snapshots change in one D1 transaction.
+    await db.batch([
+        db.prepare("INSERT INTO studio_terms(kind,name,deleted) VALUES (?,?,1) ON CONFLICT(kind,name) DO UPDATE SET deleted=1").bind(kind, name),
+        updateDrafts, updatePublic,
+    ]);
+    return Response.json(await allTerms(db));
+}
+
+async function cleanDeletedImages(env, id = null) {
+    // Keep the inaccessible image rows as a retry queue until R2 confirms deletion.
+    // Bound each pass; reopening the studio or replaying the delete drains remaining work.
+    try {
+        const { results } = await env.DB.prepare(`SELECT i.article_id||'/'||i.filename AS key
+            FROM studio_images i JOIN studio_drafts d ON d.id=i.article_id
+            WHERE d.deleted=1 AND (?1 IS NULL OR d.id=?1) LIMIT 500`).bind(id).all();
+        if (!results.length) return;
+        const keys = results.map(row => row.key);
+        await env.MEDIA.delete(keys);
+        await env.DB.prepare(`DELETE FROM studio_images WHERE article_id IN (SELECT id FROM studio_drafts WHERE deleted=1)
+            AND (article_id||'/'||filename) IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(keys)).run();
+    } catch {
+        console.error("Studio deleted image cleanup deferred");
+    }
+}
+
+async function deleteArticle(env, id, fields) {
+    const db = env.DB;
+    const expected = revision(fields.revision);
+    const published = fields.publishedRevision ?? null;
+    if (published !== null && (!Number.isSafeInteger(published) || published < 0)) throw new RequestError(400, "发布版本号无效。");
+    const deletedVersion = expected + 1;
+    const deletedAtVersion = "EXISTS (SELECT 1 FROM studio_drafts d WHERE d.id=?1 AND d.deleted=1 AND d.revision=?2)";
+    const results = await db.batch([
+        db.prepare(`UPDATE studio_drafts SET deleted=1,revision=revision+1,doc='{}' WHERE id=?1 AND revision=?2 AND deleted=0
+            AND (?3 IS NULL OR ?3=COALESCE((SELECT p.revision FROM studio_publications p WHERE p.id=?1),0))`).bind(id, expected, published),
+        db.prepare(`UPDATE studio_publications SET revision=?2,markdown='',assets='[]',taxonomy=NULL WHERE id=?1 AND ${deletedAtVersion}`).bind(id, deletedVersion),
+        db.prepare(`SELECT d.deleted,d.revision,p.id IS NOT NULL AS wasPublished
+            FROM studio_drafts d LEFT JOIN studio_publications p ON p.id=d.id WHERE d.id=?`).bind(id),
+    ]);
+    const row = results[2].results[0];
+    if (!row) throw new RequestError(404, "没有找到这篇文章。");
+    if (!row.deleted || row.revision !== deletedVersion) throw conflict();
+    await cleanDeletedImages(env, id);
+    return Response.json({ok:true,id,deleted:true,revision:row.revision,wasPublished:Boolean(row.wasPublished)});
 }
 
 async function publishDraft(db, id, expected) {
@@ -153,12 +268,13 @@ async function publishDraft(db, id, expected) {
     `).bind(id, JSON.stringify([...names])).all();
     if (images.results.length !== names.size) throw new RequestError(400, "正文或封面引用了未上传到本篇文章的图片。");
     // Compare again inside the write so an autosave during Markdown parsing cannot publish a stale draft.
+    const markdown = serializeMarkdown(article);
     const changed = await db.prepare(`
-        INSERT INTO studio_publications(id,revision,markdown,assets)
-        SELECT id,revision,?,? FROM studio_drafts WHERE id=? AND revision=?
-        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,markdown=excluded.markdown,assets=excluded.assets
+        INSERT INTO studio_publications(id,revision,markdown,assets,taxonomy)
+        SELECT id,revision,?,?,? FROM studio_drafts WHERE id=? AND revision=? AND deleted=0
+        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,markdown=excluded.markdown,assets=excluded.assets,taxonomy=excluded.taxonomy
         RETURNING revision
-    `).bind(serializeMarkdown(article), JSON.stringify(images.results), id, expected).first();
+    `).bind(markdown, JSON.stringify(images.results), indexTaxonomy(markdown), id, expected).first();
     if (!changed) throw conflict();
     return { ...article, publishedRevision: expected };
 }
@@ -175,7 +291,7 @@ function sniffImage(b) {
 }
 
 async function uploadImage(request, env, id) {
-    if (!await env.DB.prepare("SELECT id FROM studio_drafts WHERE id=?").bind(id).first()) throw new RequestError(404, "没有找到这篇文章。");
+    if (!await env.DB.prepare("SELECT id FROM studio_drafts WHERE id=? AND deleted=0").bind(id).first()) throw new RequestError(404, "没有找到这篇文章。");
     const bytes = await readBytes(request, IMAGE_BYTES);
     const [mime, extension] = sniffImage(bytes);
     if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== mime) throw new RequestError(415, "图片声明的格式与其内容不符。");
@@ -185,14 +301,21 @@ async function uploadImage(request, env, id) {
     const key = id + "/" + filename;
     await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
     // Persist metadata only after the immutable bytes exist; downloads also require this D1 entry.
-    await env.DB.prepare("INSERT INTO studio_images(article_id,filename,size,sha256,mime) VALUES (?,?,?,?,?)")
-        .bind(id, filename, bytes.length, digest, mime).run();
+    const [, state] = await env.DB.batch([
+        env.DB.prepare("INSERT INTO studio_images(article_id,filename,size,sha256,mime) VALUES (?,?,?,?,?)")
+            .bind(id, filename, bytes.length, digest, mime),
+        env.DB.prepare("SELECT deleted FROM studio_drafts WHERE id=?").bind(id),
+    ]);
+    if (state.results[0].deleted) {
+        await cleanDeletedImages(env, id);
+        throw new RequestError(404, "文章已删除。");
+    }
     return Response.json({ filename, url: "/api/studio/articles/" + id + "/images/" + filename }, { status: 201 });
 }
 
 async function serveImage(env, id, filename, isPublic) {
     if (!imageFilename.test(filename)) throw new RequestError(404, "图片不存在。");
-    let query = "SELECT i.mime,i.size FROM studio_images i WHERE i.article_id=?1 AND i.filename=?2";
+    let query = "SELECT i.mime,i.size FROM studio_images i JOIN studio_drafts d ON d.id=i.article_id WHERE d.deleted=0 AND i.article_id=?1 AND i.filename=?2";
     if (isPublic) {
         query += ` AND EXISTS (SELECT 1 FROM studio_publications p,json_each(p.assets) asset
             WHERE p.id=i.article_id AND json_extract(asset.value,'$.filename')=i.filename)`;
@@ -210,12 +333,14 @@ export async function handlePublications(env, url) {
         if (after) requireId(after);
         // The importer is initialized by the owner's first studio request. Readers still see the existing article beforehand.
         const { results } = await env.DB.prepare(`
-            SELECT id,revision,markdown,assets,base_sha256 AS baseSha256 FROM studio_publications WHERE id>?1
-            UNION ALL SELECT 'welcome',1,?2,'[]',?3
-              WHERE 'welcome'>?1 AND NOT EXISTS(SELECT 1 FROM studio_publications WHERE id='welcome')
+            SELECT p.id AS id,p.revision,p.markdown,p.assets,p.base_sha256 AS baseSha256,d.deleted
+            FROM studio_publications p JOIN studio_drafts d ON d.id=p.id WHERE p.id>?1
+            UNION ALL SELECT 'welcome',1,?2,'[]',?3,0
+              WHERE 'welcome'>?1 AND NOT EXISTS(SELECT 1 FROM studio_drafts WHERE id='welcome')
             ORDER BY id LIMIT 9
         `).bind(after, welcomeMarkdown, welcomeHash).all();
-        const articles = results.slice(0,8).map(row => ({ ...row, assets: JSON.parse(row.assets) }));
+        const articles = results.slice(0,8).map(({deleted,id,revision,baseSha256,assets,markdown}) =>
+            deleted ? {id,revision,deleted:true,baseSha256} : {id,revision,baseSha256,markdown,assets:JSON.parse(assets)});
         return Response.json({ version: 1, articles, next: results.length > 8 ? articles.at(-1).id : null });
     }
     const image = /^\/api\/publications\/([^/]+)\/images\/([^/]+)$/.exec(url.pathname);
@@ -229,6 +354,7 @@ export async function handleStudio(request, env, url) {
     const method = request.method;
     await ensureWelcome(db);
     if (route === "" && method === "GET") {
+        await cleanDeletedImages(env);
         const { results } = await db.prepare(`SELECT d.id,json_extract(d.doc,'$.title') AS title,
             json_extract(d.doc,'$.date') AS date,d.revision,COALESCE(p.revision,0) AS publishedRevision
             ${articleJoin} ORDER BY d.updated_at DESC,d.id`).all();
@@ -243,10 +369,12 @@ export async function handleStudio(request, env, url) {
         if (!added) throw new RequestError(409, "此文章地址已在使用。");
         return Response.json({ article: { ...doc,id,revision:1,publishedRevision:0 } }, {status:201});
     }
-    if (route === "/terms" && method === "POST") {
+    if (route === "/terms" && (method === "POST" || method === "DELETE")) {
         const fields = await readFields(request);
         if (!["categories","tags"].includes(fields.kind)) throw new RequestError(400, "请选择分类或标签。");
-        await db.prepare("INSERT OR IGNORE INTO studio_terms(kind,name) VALUES (?,?)").bind(fields.kind, term(fields.name)).run();
+        const name = term(fields.name);
+        if (method === "DELETE") return deleteTerm(db, fields.kind, name);
+        await db.prepare("INSERT INTO studio_terms(kind,name) VALUES (?,?) ON CONFLICT(kind,name) DO UPDATE SET deleted=0").bind(fields.kind, name).run();
         return Response.json(await allTerms(db));
     }
     const match = /^\/articles\/([^/]+)(?:\/(publish|images)(?:\/([^/]+))?)?$/.exec(route);
@@ -254,6 +382,7 @@ export async function handleStudio(request, env, url) {
     const [, rawId, action, filename] = match;
     const id = requireId(rawId);
     if (!action && method === "GET") return Response.json({ article: await loadDraft(db, id) });
+    if (!action && method === "DELETE") return deleteArticle(env, id, await readFields(request));
     if (!action && method === "PUT") return Response.json({ article: await saveDraft(db, id, await readFields(request, DOC_BYTES + 8192)) });
     if (action === "publish" && !filename && method === "POST") {
         return Response.json({ article: await publishDraft(db, id, revision((await readFields(request)).revision)) });

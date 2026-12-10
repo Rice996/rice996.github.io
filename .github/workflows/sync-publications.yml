@@ -48,7 +48,10 @@ jobs:
           if [[ -z "$(git status --porcelain -- content/post static/studio-receipts.json)" ]]; then
             exit 0
           fi
-          git add -A -- content/post static/studio-receipts.json
+          git add -A -- static/studio-receipts.json
+          if [[ -n "$(git status --porcelain -- content/post)" ]]; then
+            git add -A -- content/post
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Sync published studio articles"

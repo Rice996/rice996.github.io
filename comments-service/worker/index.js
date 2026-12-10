@@ -122,19 +122,24 @@ async function publishComment(request, env) {
     const body = content(fields.body, 2000, "留言");
     const parent = fields.parent_id == null ? null : commentID(fields.parent_id);
     const key = owner ? "site-owner" : await guestRateKey(db, request, nickname);
+    const articleId = path.slice("/p/".length, -1);
 
     // One SQLite write performs all checks so concurrent submissions cannot bypass them.
     const inserted = await db.prepare(`
         INSERT INTO comments (path, parent_id, nickname, body, status, rate_key, is_owner)
         SELECT ?1, ?2, ?3, ?4, 'approved', ?5, ?6
         WHERE (?2 IS NULL OR EXISTS (SELECT 1 FROM comments WHERE id=?2 AND path=?1 AND status='approved'))
+          AND NOT EXISTS (SELECT 1 FROM studio_drafts WHERE id=?7 AND deleted=1)
           AND (?6=1 OR (SELECT count(*) FROM comments WHERE rate_key=?5 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes')) < 5)
           AND NOT EXISTS (SELECT 1 FROM comments WHERE rate_key=?5 AND path=?1 AND body=?4 AND parent_id IS ?2
                           AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes'))
           AND (?6=1 OR (SELECT count(*) FROM comments WHERE is_owner=0 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')) < 40)
         RETURNING ${columns}
-    `).bind(path, parent, nickname, body, key, Number(owner)).first();
+    `).bind(path, parent, nickname, body, key, Number(owner), articleId).first();
     if (inserted) return json({ ok: true, status: "published", comment: inserted }, 201);
+    if (await db.prepare("SELECT 1 FROM studio_drafts WHERE id=? AND deleted=1").bind(articleId).first()) {
+        throw new RequestError(410, "这篇文章已删除，评论已关闭。");
+    }
     if (parent !== null) {
         const exists = await db.prepare("SELECT id FROM comments WHERE id=? AND path=? AND status='approved'").bind(parent, path).first();
         if (!exists) throw new RequestError(409, "要回复的留言已不可用。");
@@ -178,8 +183,12 @@ async function handle(request, env, url) {
     if (url.pathname === "/api/comments") {
         if (request.method === "GET") {
             const path = readingPath(url.searchParams.get("path"));
-            const records = await env.DB.prepare("SELECT " + columns + " FROM comments WHERE path=? AND status='approved' ORDER BY id")
-                .bind(path).all();
+            const articleId = path.startsWith("/p/") ? path.slice("/p/".length, -1) : null;
+            const records = await env.DB.prepare(`
+                SELECT ${columns} FROM comments WHERE path=?1 AND status='approved'
+                AND NOT EXISTS (SELECT 1 FROM studio_drafts WHERE id=?2 AND deleted=1)
+                ORDER BY id
+            `).bind(path, articleId).all();
             return json({ comments: records.results });
         }
         if (origin !== BLOG_ORIGIN && origin !== url.origin) throw new RequestError(403, "请从博客文章页提交留言。");

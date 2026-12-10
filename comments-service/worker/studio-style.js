@@ -348,6 +348,11 @@ input[type=date],.term-form input {
 }
 
 .publication {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .75rem;
     padding-top: 1rem;
     border-top: 1px solid var(--line);
 }
@@ -395,6 +400,39 @@ dialog h2 {
 dialog h3 {
     font-size: 1rem;
     margin: 1rem 0 .35rem;
+}
+
+button.danger {
+    color: #8b342d;
+}
+
+button.danger:hover {
+    border-color: #a34940;
+    background: #fff4f2;
+}
+
+.managed-terms {
+    display: grid;
+    gap: .35rem;
+    margin: .4rem 0 .7rem;
+    padding: 0;
+    list-style: none;
+}
+
+.managed-terms li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .65rem;
+}
+
+.managed-terms li span {
+    overflow-wrap: anywhere;
+}
+
+.managed-terms button {
+    flex: none;
+    font-size: .86rem;
 }
 
 dialog ul {

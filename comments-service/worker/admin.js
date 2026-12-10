@@ -28,7 +28,7 @@ export const adminHTML = String.raw`<!doctype html>
 </head>
 <body>
   <main>
-    <header><h1>评论管理</h1><button id="reload" type="button">刷新评论</button></header>
+    <header><h1>评论管理</h1><a href="/studio">写作后台</a><button id="reload" type="button">刷新评论</button></header>
     <p>读者提交后，评论会立即显示在对应文章下。你可以在这里回复或删除评论。</p>
     <p id="status" role="status"></p>
     <a id="signin" href="/admin" hidden>重新打开管理页登录</a>

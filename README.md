@@ -1,8 +1,17 @@
 # Jimmy 的博客
 
-在 GitHub 网页上就能写文章和上传照片。每篇文章有自己的文件夹，正文叫 `index.md`，配图也放在这个文件夹里。[打开博客](https://rice996.github.io/)
+从博客菜单点「写作后台」，用博主的 ChatGPT 账号登录，就可以写文章、传图和整理分类、标签。[打开写作后台](https://jimmy-rice996-comments.validbench128.chatgpt.site/studio) · [查看博客](https://rice996.github.io/)
 
-## 写一篇文章
+## 用写作后台发文
+
+1. 新建文章，输入标题和正文。停笔后，等保存状态显示已保存，就可以关掉页面，下次登录继续写。修改已经发表的文章也会先保存为私密草稿。
+2. 在分类和标签处选择已有名称，也可以输入新名称。比如把文章放进「生活」分类，再加上「读书」和「周末」两个标签。文章上线后，读者可以从相应的分类页或标签页找到它。
+3. 在编辑区上传图片，插入正文或设为封面。草稿及其未发布配图只有博主可以查看。
+4. 写完点「发布」。后台保存这次发布的版本，GitHub Actions 大约每 10 分钟检查一次，自动将文章和图片存回仓库并更新博客。排队和构建还需要一点时间。以后继续编辑草稿，不会改变本次发布的内容。
+
+如果很久没有更新，GitHub 可能会暂停定时工作流。遇到发布长时间排队时，可以到仓库的 **Actions** 查看内容同步工作流，重新启用或手动运行。[GitHub 定时工作流说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+## 也可以直接编辑仓库中的文章
 
 1. 登录 GitHub，打开[文章目录](content/post)，点击 **Add file → Create new file**。
 2. 在文件名栏输入 `reading-notes/index.md`，斜杠会创建文件夹。下次写新文章时，换一个目录名，例如 `weekend-walk/index.md`。

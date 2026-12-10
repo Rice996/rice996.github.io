@@ -1,0 +1,68 @@
+name: Sync studio publications
+on:
+  schedule:
+    - cron: '7-59/10 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - '.github/workflows/sync-publications.yml'
+      - 'scripts/sync_publications.py'
+      - 'scripts/test_sync_publications.py'
+      - 'scripts/publication-images.mjs'
+      - 'scripts/ensure-studio-deploy.sh'
+      - 'comments-service/worker/editor-markdown.js'
+permissions: {}
+concurrency:
+  group: studio-publication-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    env:
+      BRANCH: ${{ github.event.repository.default_branch }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Install the studio Markdown parser
+        run: npm ci --prefix comments-service --omit=dev --ignore-scripts --no-fund --no-audit
+      - name: Check publication sync
+        if: github.event_name != 'schedule'
+        run: python3 -m unittest discover -s scripts -p 'test_sync_publications.py' -v
+      - name: Read published snapshots
+        id: sync
+        run: python3 scripts/sync_publications.py
+      - name: Commit changed publications and receipts
+        id: push
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain -- content/post static/studio-receipts.json)" ]]; then
+            exit 0
+          fi
+          git add -A -- content/post static/studio-receipts.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync published studio articles"
+          # A concurrent direct edit rejects this push. The next run validates a fresh checkout.
+          git push origin "HEAD:refs/heads/$BRANCH"
+      - name: Ensure the publication commit has a Pages build
+        if: >-
+          !cancelled() && steps.checkout.outcome == 'success' &&
+          (steps.push.outcome == 'success' || steps.push.outcome == 'skipped')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ensure-studio-deploy.sh
+      - name: Report articles blocked by independent Git edits
+        if: steps.sync.outputs.conflicts != '' && steps.sync.outputs.conflicts != '0'
+        run: |
+          echo 'Resolve the content conflicts listed in the sync log, then run the workflow again.'
+          exit 1

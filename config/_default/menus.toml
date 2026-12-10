@@ -1,0 +1,7 @@
+[[main]]
+    identifier = "studio"
+    name = "写作后台"
+    url = "https://jimmy-rice996-comments.validbench128.chatgpt.site/studio"
+    weight = 10
+    [main.params]
+        icon = "user"

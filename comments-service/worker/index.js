@@ -1,65 +1,30 @@
 import { adminHTML } from "./admin.js";
+import { studioHTML } from "./studio.js";
+import { handlePublications, handleStudio } from "./editor-api.js";
+import { readFields, RequestError } from "./http.js";
 
 const BLOG_ORIGIN = "https://rice996.github.io";
-const MAX_JSON_BYTES = 24576;
 const AUTHOR_TTL = 3600;
 const columns = "id, parent_id, nickname, body, created_at, is_owner";
-
-class RequestError extends Error {
-    constructor(status, message) {
-        super(message);
-        this.status = status;
-    }
-}
 
 function json(data, status = 200) {
     return Response.json(data, { status });
 }
 
-function html(document) {
+function html(document, studio = false) {
     return new Response(document, {
         headers: {
             "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+                (studio ? "connect-src 'self' https://rice996.github.io; img-src 'self' blob:; " : "connect-src 'self'; ") +
+                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Referrer-Policy": "no-referrer",
         },
     });
 }
 
 function onlyMethod(request, method) {
     if (request.method !== method) throw new RequestError(405, "此接口不支持这种请求方式。");
-}
-
-async function readFields(request) {
-    if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
-        throw new RequestError(415, "请用 JSON 提交。");
-    }
-    if (Number(request.headers.get("content-length")) > MAX_JSON_BYTES) {
-        throw new RequestError(413, "提交内容过长。");
-    }
-    const reader = request.body?.getReader();
-    if (!reader) throw new RequestError(400, "提交内容为空。");
-    const decoder = new TextDecoder();
-    let size = 0;
-    let text = "";
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > MAX_JSON_BYTES) {
-                await reader.cancel();
-                throw new RequestError(413, "提交内容过长。");
-            }
-            text += decoder.decode(value, { stream: true });
-        }
-        const fields = JSON.parse(text + decoder.decode());
-        if (fields && typeof fields === "object" && !Array.isArray(fields)) return fields;
-    } catch (error) {
-        if (error instanceof RequestError) throw error;
-    } finally {
-        reader.releaseLock();
-    }
-    throw new RequestError(400, "提交内容格式不正确。");
 }
 
 function articlePath(value) {
@@ -206,6 +171,10 @@ async function moderate(request, db) {
 
 async function handle(request, env, url) {
     const origin = request.headers.get("Origin");
+    if (url.pathname === "/api/publications" || url.pathname.startsWith("/api/publications/")) {
+        onlyMethod(request, "GET");
+        return handlePublications(env, url);
+    }
     if (url.pathname === "/api/comments") {
         if (request.method === "GET") {
             const path = readingPath(url.searchParams.get("path"));
@@ -224,7 +193,8 @@ async function handle(request, env, url) {
         onlyMethod(request, "POST");
         return publishComment(request, env);
     }
-    if (["/author", "/admin", "/api/admin", "/api/moderate"].includes(url.pathname)) {
+    const studioAPI = url.pathname === "/api/studio" || url.pathname.startsWith("/api/studio/");
+    if (studioAPI || ["/studio", "/author", "/admin", "/api/admin", "/api/moderate"].includes(url.pathname)) {
         const isAuthorRoute = url.pathname === "/author";
         let path;
         if (isAuthorRoute) {
@@ -240,13 +210,21 @@ async function handle(request, env, url) {
                 const returnPath = "/author?" + new URLSearchParams({ path });
                 return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?" + new URLSearchParams({ return_to: returnPath }) } });
             }
-            if (url.pathname === "/admin" && request.method === "GET") {
-                return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?return_to=/admin" } });
+            if (["/admin", "/studio"].includes(url.pathname) && request.method === "GET") {
+                return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?return_to=" + url.pathname } });
             }
             throw new RequestError(401, "请先登录管理后台。");
         }
         const owner = env.ADMIN_EMAIL?.trim().toLowerCase();
         if (!owner || owner !== email) throw new RequestError(403, "此页面仅对博主开放。");
+        if (studioAPI) {
+            if (request.method !== "GET" && origin !== url.origin) throw new RequestError(403, "请从写作后台操作。");
+            return handleStudio(request, env, url);
+        }
+        if (url.pathname === "/studio") {
+            onlyMethod(request, "GET");
+            return html(studioHTML, true);
+        }
         if (isAuthorRoute) {
             const token = await issueToken(env.AUTHOR_SIGNING_KEY, path);
             return new Response(null, { status: 302, headers: { Location: BLOG_ORIGIN + path + "#author_token=" + token } });

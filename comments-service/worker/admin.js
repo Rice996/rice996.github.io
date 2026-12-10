@@ -1,46 +1,20 @@
-export const adminHTML = String.raw`<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>评论管理 · Jimmy</title>
-  <style>
-    :root { color-scheme: light dark; font: 100%/1.6 system-ui, sans-serif; }
-    body { margin: 0; color: CanvasText; background: Canvas; }
-    main { max-width: 46rem; margin: auto; padding: 2rem 1.25rem 5rem; }
-    header, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
-    header { justify-content: space-between; border-bottom: 2px solid currentColor; }
-    h1 { font-size: 1.65rem; }
-    h2 { margin: 1.8rem 0 .5rem; font-size: 1.18rem; }
-    article { border-bottom: 1px solid GrayText; padding: 1rem 0 1.25rem; }
-    h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
-    .meta { margin: .15rem 0; font-size: .9rem; overflow-wrap: anywhere; }
-    .body { white-space: pre-wrap; overflow-wrap: anywhere; }
-    button, textarea { font: inherit; }
-    button { cursor: pointer; padding: .3rem .85rem; }
-    button:disabled { cursor: wait; }
-    summary { cursor: pointer; width: fit-content; padding: .3rem 0; }
-    details { margin-top: .65rem; }
-    textarea { box-sizing: border-box; width: 100%; min-height: 6rem; resize: vertical; }
-    :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
-    [role=status] { margin-bottom: .4rem; }
-  </style>
-</head>
-<body>
-  <main>
-    <header><h1>评论管理</h1><a href="/studio">写作后台</a><button id="reload" type="button">刷新评论</button></header>
+export const commentsPanelHTML = String.raw`
+  <section id="comments-panel" aria-labelledby="comments-heading" hidden>
+    <header class="comments-head"><h1 id="comments-heading">评论管理</h1><button id="comments-refresh" type="button">刷新评论</button></header>
     <p>读者提交后，评论会立即显示在对应文章下。你可以在这里回复或删除评论。</p>
-    <p id="status" role="status"></p>
-    <a id="signin" href="/admin" hidden>重新打开管理页登录</a>
-    <div id="lists" aria-busy="true"></div>
-  </main>
-  <script>
+    <p id="comments-status" role="status"></p>
+    <button id="comments-signin" type="button" class="text" hidden>重新登录后台</button>
+    <div id="comments-lists" aria-busy="true"></div>
+  </section>`;
+
+export const commentsClient = String.raw`
+(() => {
     'use strict';
     const blogOrigin = 'https://rice996.github.io';
-    const status = document.querySelector('#status');
-    const lists = document.querySelector('#lists');
-    const reload = document.querySelector('#reload');
-    const signin = document.querySelector('#signin');
+    const status = document.getElementById('comments-status');
+    const lists = document.getElementById('comments-lists');
+    const reload = document.getElementById('comments-refresh');
+    const signin = document.getElementById('comments-signin');
     const drafts = new Map();
     const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
     let busy = false;
@@ -85,6 +59,8 @@ export const adminHTML = String.raw`<!doctype html>
         if (url.origin === blogOrigin && !url.username && !url.password) {
           const link = element('a', path);
           link.href = url.href;
+          link.target = '_blank';
+          link.rel = 'noopener';
           return link;
         }
       } catch {}
@@ -213,7 +189,11 @@ export const adminHTML = String.raw`<!doctype html>
     }
 
     reload.addEventListener('click', refresh);
-    refresh();
-  </script>
-</body>
-</html>`;
+    signin.addEventListener('click', () => location.reload());
+    document.addEventListener('studio:open-comments', async () => {
+      await refresh();
+      if (/^#comment-[0-9]+$/.test(location.hash)) {
+        document.getElementById(location.hash.slice(1))?.scrollIntoView();
+      }
+    }, {once:true});
+})();`;

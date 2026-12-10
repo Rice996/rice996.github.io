@@ -1,5 +1,5 @@
-import { adminHTML } from "./admin.js";
-import { studioHTML } from "./studio.js";
+import { renderStudio } from "./studio.js";
+import { getOwnerSession, handlePasswordAuth } from "./password-auth.js";
 import { handlePublications, handleStudio } from "./editor-api.js";
 import { readFields, RequestError } from "./http.js";
 
@@ -176,6 +176,10 @@ async function moderate(request, db) {
 
 async function handle(request, env, url) {
     const origin = request.headers.get("Origin");
+    const passwordMode = env.AUTH_MODE === "password";
+    if (url.pathname.startsWith("/auth/") && passwordMode) {
+        return handlePasswordAuth(request, env, { clientAddress: env.CLIENT_ADDRESS });
+    }
     if (url.pathname === "/api/publications" || url.pathname.startsWith("/api/publications/")) {
         onlyMethod(request, "GET");
         return handlePublications(env, url);
@@ -212,27 +216,33 @@ async function handle(request, env, url) {
             if (destination && destination !== "document") throw new RequestError(403, "请在文章页打开博主登录。");
             path = articlePath(url.searchParams.get("path"));
         }
-        const who = request.headers.get("oai-authenticated-user-id")?.trim();
-        const email = request.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
-        if (!who || !email) {
-            if (isAuthorRoute) {
-                const returnPath = "/author?" + new URLSearchParams({ path });
-                return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?" + new URLSearchParams({ return_to: returnPath }) } });
+        let authenticated;
+        if (passwordMode) {
+            authenticated = Boolean(await getOwnerSession(request, env));
+        } else {
+            const who = request.headers.get("oai-authenticated-user-id")?.trim();
+            const email = request.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
+            authenticated = Boolean(who && email);
+            if (authenticated && email !== env.ADMIN_EMAIL?.trim().toLowerCase()) {
+                throw new RequestError(403, "此页面仅对博主开放。");
             }
-            if (["/admin", "/studio"].includes(url.pathname) && request.method === "GET") {
-                return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?return_to=" + url.pathname } });
+        }
+        if (!authenticated) {
+            if (request.method === "GET" && (isAuthorRoute || url.pathname === "/studio" || url.pathname === "/admin")) {
+                const returnTo = isAuthorRoute ? "/author?" + new URLSearchParams({ path }) :
+                    (passwordMode && url.pathname === "/admin" ? "/studio#comments" : url.pathname);
+                const login = passwordMode ? "/auth/login" : "/signin-with-chatgpt";
+                return new Response(null, { status: 302, headers: { Location: login + "?" + new URLSearchParams({ return_to: returnTo }) } });
             }
             throw new RequestError(401, "请先登录管理后台。");
         }
-        const owner = env.ADMIN_EMAIL?.trim().toLowerCase();
-        if (!owner || owner !== email) throw new RequestError(403, "此页面仅对博主开放。");
         if (studioAPI) {
             if (request.method !== "GET" && origin !== url.origin) throw new RequestError(403, "请从写作后台操作。");
             return handleStudio(request, env, url);
         }
         if (url.pathname === "/studio") {
             onlyMethod(request, "GET");
-            return html(studioHTML, true);
+            return html(renderStudio({ logout: passwordMode }), true);
         }
         if (isAuthorRoute) {
             const token = await issueToken(env.AUTHOR_SIGNING_KEY, path);
@@ -244,7 +254,7 @@ async function handle(request, env, url) {
             return moderate(request, env.DB);
         }
         onlyMethod(request, "GET");
-        if (url.pathname === "/admin") return html(adminHTML);
+        if (url.pathname === "/admin") return new Response(null, {status: 302, headers: {Location: "/studio#comments"}});
         const records = await env.DB.prepare("SELECT " + columns + ", path, status FROM comments ORDER BY (status='pending') DESC, id DESC").all();
         return json({ comments: records.results });
     }

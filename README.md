@@ -1,6 +1,6 @@
 # Jimmy 的博客
 
-从博客菜单点「写作后台」，用博主的 ChatGPT 账号登录，就可以写文章、传图和整理分类、标签。[打开写作后台](https://jimmy-rice996-comments.validbench128.chatgpt.site/studio) · [查看博客](https://rice996.github.io/)
+从博客菜单点「写作后台」进入统一后台。「文章」用来写作、传图和整理分类标签，「评论管理」用来回复读者和管理评论。在两个栏目之间切换会保留正在编辑的内容。[打开博客后台](https://jimmy-rice996-comments.validbench128.chatgpt.site/studio) · [查看博客](https://rice996.github.io/)
 
 ## 用写作后台发文
 
@@ -65,4 +65,4 @@
 
 打开一篇文章，在「文章讨论」填写昵称和内容即可发表，也可以点击某条评论下面的「回复」。评论和回复都会立即公开。正在阅读这篇文章的其他人约每 3 秒收到更新，切回页面时也会刷新。每篇文章的讨论随文章网址保存，发布后请尽量保留原来的 `slug`。
 
-博主可在文章讨论区点击「博主登录」。使用博主账号登录后，会回到这篇文章。此时发表的评论或回复会带有「博主」标记。使用完毕可以点击「退出博主身份」。如需处理不合适的评论，可打开[管理后台](https://jimmy-rice996-comments.validbench128.chatgpt.site/admin)。
+博主可在文章讨论区点击「博主登录」。使用博主账号登录后，会回到这篇文章。此时发表的评论或回复会带有「博主」标记。也可以进入写作后台顶部的[评论管理](https://jimmy-rice996-comments.validbench128.chatgpt.site/studio#comments)集中处理回复与删除。

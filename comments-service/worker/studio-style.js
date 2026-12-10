@@ -87,7 +87,7 @@ button.primary:hover {
 }
 
 .mast nav {
-    margin-left: auto;
+    margin-left: clamp(.3rem, 2vw, 2rem);
     display: flex;
     gap: 1.3rem;
     font-size: .9rem;
@@ -95,12 +95,102 @@ button.primary:hover {
 
 .mast nav a {
     text-decoration: none;
+    padding: .4rem .15rem;
 }
 
-main {
+.mast nav a[aria-current="page"] {
+    box-shadow: inset 0 -3px var(--blue);
+    color: var(--ink);
+    font-weight: 700;
+}
+
+.mast .account {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    font-size: .88rem;
+}
+
+.account a {
+    text-decoration: none;
+}
+
+#articles-panel {
     display: grid;
     grid-template-columns: clamp(15rem,23vw,21rem) minmax(0,1fr);
     min-height: calc(100vh - 4.2rem);
+}
+
+#comments-panel {
+    width: min(100%, 52rem);
+    margin: 0 auto;
+    padding: 2rem clamp(1.2rem, 4vw, 3rem) 5rem;
+}
+
+.comments-head, #comments-panel .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .65rem;
+}
+
+.comments-head {
+    justify-content: space-between;
+    border-bottom: 1px solid var(--line);
+}
+
+.comments-head h1 {
+    margin: 0 0 .5rem;
+    font: 600 1.85rem/1.5 "STIX Two Text", "Songti SC", "SimSun", serif;
+}
+
+#comments-status, #comments-panel .meta {
+    color: var(--muted);
+    font-size: .9rem;
+}
+
+#comments-panel h2 {
+    margin: 1.7rem 0 .3rem;
+    font-size: 1.15rem;
+}
+
+#comments-panel article {
+    border-bottom: 1px solid var(--line);
+    padding: 1rem 0 1.2rem;
+    scroll-margin-top: .7rem;
+    overflow-wrap: anywhere;
+}
+
+#comments-panel h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+#comments-panel .meta {
+    margin: .15rem 0;
+}
+
+#comments-panel .body {
+    white-space: pre-wrap;
+}
+
+#comments-panel details {
+    margin-top: .65rem;
+}
+
+#comments-panel summary {
+    cursor: pointer;
+    width: fit-content;
+    color: var(--blue);
+}
+
+#comments-panel textarea {
+    display: block;
+    width: 100%;
+    min-height: 6rem;
+    margin: .35rem 0;
+    resize: vertical;
 }
 
 .shelf {
@@ -446,16 +536,20 @@ dialog ul {
 @media(max-width:760px) {
     .mast {
         min-height: 3.5rem;
-        gap: .55rem;
+        flex-wrap: wrap;
+        gap: .2rem .55rem;
     }
     .mast>span {
         padding-left: .55rem;
     }
     .mast nav {
-        gap: .6rem;
-        font-size: .8rem;
+        order: 1;
+        width: 100%;
+        gap: 1.5rem;
+        margin: .15rem 0 0;
+        font-size: .94rem;
     }
-    main {
+    #articles-panel {
         display: block;
     }
     .shelf {

@@ -396,7 +396,7 @@ export const studioClient = String.raw`
   $('manage').onclick=()=>{$('term-status').textContent='';showTerms();$('term-dialog').showModal();};
   $('close-terms').onclick=()=>$('term-dialog').close();
   document.addEventListener('keydown',e=>{
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();exclusive(flush);}
+    if(!$('articles-panel').hidden && (e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();exclusive(flush);}
   });
   window.addEventListener('beforeunload',e=>{if(saved!==edited || saving || termBusy){e.preventDefault();e.returnValue='';}});
   window.addEventListener('online',()=>{if(failed&&!conflict&&!busy)exclusive(flush);checkReceipt();});
@@ -416,6 +416,15 @@ export const studioClient = String.raw`
     } catch(e) {notice(e.message);$('boot-retry').hidden=false;$('intro-text').textContent='暂时无法打开写作室。';}
   }
   $('boot-retry').onclick=boot;
-  boot();
+  $('signin').onclick=()=>location.reload();
+  document.addEventListener('studio:open-articles', boot, {once:true});
+  const logout = $('studio-logout');
+  logout?.addEventListener('submit', event => {
+    event.preventDefault();
+    exclusive(async () => { await flush(); logout.submit(); }, message => {
+      notice(message);
+      location.hash = '#articles';
+    });
+  });
 })();
 `;

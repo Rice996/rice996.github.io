@@ -1,13 +1,26 @@
 import { studioCSS } from "./studio-style.js";
 import { studioClient } from "./studio-client.js";
 import { previewScript } from "./studio-preview.js";
+import { commentsPanelHTML, commentsClient } from "./admin.js";
 
-export const studioHTML = `<!doctype html>
+export function renderStudio({ logout = false } = {}) {
+    return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><title>写作室 · Jimmy</title><style>${studioCSS}</style></head>
+<meta name="robots" content="noindex,nofollow"><title>博客后台 · Jimmy</title><style>${studioCSS}</style></head>
 <body>
-<header class="mast"><a class="brand" href="https://rice996.github.io/" target="_blank" rel="noopener">Jimmy</a><span>写作室</span><nav aria-label="站点导航"><a href="/admin">评论管理</a><a href="https://rice996.github.io/" target="_blank" rel="noopener">查看博客 ↗</a></nav></header>
+<header class="mast">
+  <a class="brand" href="https://rice996.github.io/" target="_blank" rel="noopener">Jimmy</a>
+  <span>博客后台</span>
+  <nav aria-label="后台栏目">
+    <a id="nav-articles" href="#articles" aria-controls="articles-panel" aria-current="page">文章</a>
+    <a id="nav-comments" href="#comments" aria-controls="comments-panel">评论管理</a>
+  </nav>
+  <div class="account"><a href="https://rice996.github.io/" target="_blank" rel="noopener">查看博客 ↗</a>
+    ${logout ? '<form id="studio-logout" method="post" action="/auth/logout"><button type="submit" class="text">退出登录</button></form>' : ''}
+  </div>
+</header>
 <main>
+<div id="articles-panel">
 <aside class="shelf" aria-label="文章目录">
 <div class="shelf-head"><h2>我的文章</h2><button id="toggle-list" aria-expanded="false" aria-controls="index">展开目录</button></div>
 <button id="new" class="primary new" disabled>＋ 写文章</button>
@@ -30,9 +43,38 @@ export const studioHTML = `<!doctype html>
 <div class="taxonomy"><div id="categories"></div><div id="tags"></div></div>
 </fieldset></form>
 <div id="publication" class="publication"><div><span id="pub-state" role="status"></span> <a id="live" target="_blank" rel="noopener" hidden>阅读已上线文章 ↗</a></div><button type="button" class="danger" id="delete-article">删除文章</button></div>
-</div><p id="notice" role="alert"></p><a id="signin" href="/studio" hidden>重新登录写作室</a>
-</section></main>
+</div><p id="notice" role="alert"></p><button id="signin" type="button" class="text" hidden>重新登录后台</button>
+</section></div>
+${commentsPanelHTML}
+</main>
 <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
 <dialog id="term-dialog" aria-labelledby="term-heading"><h2 id="term-heading">管理分类和标签</h2><p>这里的删除会移除所有文章中的关联。只想调整一篇文章时，请在编辑页取消勾选。</p><div id="term-manager"></div><p id="term-status" role="status"></p><button type="button" id="close-terms">完成</button></dialog>
 <script>${previewScript}
-${studioClient}</script></body></html>`;
+${studioClient}
+${commentsClient}
+(() => {
+  const articles = document.getElementById('articles-panel');
+  const comments = document.getElementById('comments-panel');
+  const writingLink = document.getElementById('nav-articles');
+  const commentsLink = document.getElementById('nav-comments');
+  function selectPanel() {
+    const showComments = location.hash === '#comments' || /^#comment-[0-9]+$/.test(location.hash);
+    articles.hidden = showComments;
+    comments.hidden = !showComments;
+    const current = showComments ? commentsLink : writingLink;
+    const previous = showComments ? writingLink : commentsLink;
+    current.setAttribute('aria-current', 'page');
+    previous.removeAttribute('aria-current');
+    document.title = (showComments ? '评论管理' : '文章') + ' · Jimmy 的博客后台';
+    document.dispatchEvent(new Event(showComments ? 'studio:open-comments' : 'studio:open-articles'));
+    if (showComments && location.hash !== '#comments') {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    }
+  }
+  window.addEventListener('hashchange', selectPanel);
+  selectPanel();
+})();
+</script></body></html>`;
+}
+
+export const studioHTML = renderStudio();

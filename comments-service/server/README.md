@@ -14,6 +14,7 @@
 | `PUBLIC_ORIGIN` | 实际 HTTPS 源站，例如 `https://账户名.alwaysdata.net`，只填协议和主机名。 |
 | `INGRESS` | `alwaysdata` |
 | `DATA_DIR` | 绝对路径，例如 `/home/账户名/blog-data`。使用独立的持久目录，放在应用、Git 仓库及所有静态站点目录之外。 |
+| `GITHUB_APP_WRAP_KEY` | 可选。启用即时发布时，用密码学随机数生成至少 32 字节，编码成 base64url，保存在宿主的私密配置中。用于加密 GitHub App 私钥。重新部署时保留该值，并单独私密备份。 |
 | `IP`、`PORT` | 保留平台分配的值。 |
 
 alwaysdata 的前置代理会清除客户端提交的来源 IP 和协议头，再写入实际的 `X-Real-IP` 和 `X-Forwarded-Proto`。服务在这种站点配置下使用这两个值，并核对请求的 Host 和 HTTPS 协议。[平台 HTTP 架构](https://help.alwaysdata.com/en/docs/web-hosting/sites/http-stack/)

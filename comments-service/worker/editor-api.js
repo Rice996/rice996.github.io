@@ -1,5 +1,9 @@
 import { imageFilename, referencedImages } from "./editor-markdown.js";
 import { readBytes, readFields, RequestError } from "./http.js";
+import { dispatchPublicationSync, publicationDispatchConfigured } from "./github-publish-app.js";
+import { queueWhen, requestReleaseSync, syncConfigured } from "./publication-queue.js";
+
+const githubSync = {configured:publicationDispatchConfigured, dispatch:dispatchPublicationSync};
 
 const ARTICLE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DOC_BYTES = 512 * 1024;
@@ -178,7 +182,8 @@ async function indexLegacyPublications(db) {
     }
 }
 
-async function deleteTerm(db, kind, name) {
+async function deleteTerm(env, kind, name, transport) {
+    const db = env.DB;
     await indexLegacyPublications(db);
     const key = "$." + kind;
     // Compare against both versions: removing a public-only term also invalidates open
@@ -199,6 +204,7 @@ async function deleteTerm(db, kind, name) {
             WHERE EXISTS (SELECT 1 FROM json_each(p.taxonomy,?1) WHERE value=?2)
         )
         UPDATE studio_publications AS p SET revision=p.revision+1,
+            sync_generation=(SELECT wanted FROM studio_publication_dispatch WHERE id=1),
             markdown=replace(substr(p.markdown,1,c.headerEnd),char(10)||c.oldLine||char(10),
                 char(10)||?4||': '||c.remaining||char(10))||substr(p.markdown,c.headerEnd+1),
             taxonomy=json_set(p.taxonomy,?1,json(c.remaining),?3,?4||': '||c.remaining)
@@ -206,11 +212,14 @@ async function deleteTerm(db, kind, name) {
     `).bind(key, name, key + "Line", kind);
     // Reservation blocks stale editors from recreating this term. An explicit create
     // can reactivate it. The catalog and both snapshots change in one D1 transaction.
-    await db.batch([
+    const [queued] = await db.batch([
+        queueWhen(db,`SELECT 1 FROM studio_publications p,json_each(p.taxonomy,?1) v WHERE v.value=?2`,key,name),
         db.prepare("INSERT INTO studio_terms(kind,name,deleted) VALUES (?,?,1) ON CONFLICT(kind,name) DO UPDATE SET deleted=1").bind(kind, name),
         updateDrafts, updatePublic,
     ]);
-    return Response.json(await allTerms(db));
+    const terms = await allTerms(db);
+    if (queued.results.length) terms.sync = await requestReleaseSync(env,queued.results[0].wanted,transport);
+    return Response.json(terms);
 }
 
 async function cleanDeletedImages(env, id = null) {
@@ -230,7 +239,7 @@ async function cleanDeletedImages(env, id = null) {
     }
 }
 
-async function deleteArticle(env, id, fields) {
+async function deleteArticle(env, id, fields, transport) {
     const db = env.DB;
     const expected = revision(fields.revision);
     const published = fields.publishedRevision ?? null;
@@ -238,23 +247,35 @@ async function deleteArticle(env, id, fields) {
     const deletedVersion = expected + 1;
     const deletedAtVersion = "EXISTS (SELECT 1 FROM studio_drafts d WHERE d.id=?1 AND d.deleted=1 AND d.revision=?2)";
     const results = await db.batch([
+        queueWhen(db,`SELECT 1 FROM studio_drafts d JOIN studio_publications p ON p.id=d.id
+            WHERE d.id=?1 AND d.deleted=0 AND d.revision=?2 AND (?3 IS NULL OR p.revision=?3)`,id,expected,published),
         db.prepare(`UPDATE studio_drafts SET deleted=1,revision=revision+1,doc='{}' WHERE id=?1 AND revision=?2 AND deleted=0
             AND (?3 IS NULL OR ?3=COALESCE((SELECT p.revision FROM studio_publications p WHERE p.id=?1),0))`).bind(id, expected, published),
-        db.prepare(`UPDATE studio_publications SET revision=?2,markdown='',assets='[]',taxonomy=NULL WHERE id=?1 AND ${deletedAtVersion}`).bind(id, deletedVersion),
-        db.prepare(`SELECT d.deleted,d.revision,p.id IS NOT NULL AS wasPublished
+        db.prepare(`UPDATE studio_publications SET revision=?2,markdown='',assets='[]',taxonomy=NULL,
+            sync_generation=(SELECT wanted FROM studio_publication_dispatch WHERE id=1)
+            WHERE id=?1 AND revision<>?2 AND ${deletedAtVersion}`).bind(id, deletedVersion),
+        db.prepare(`SELECT d.deleted,d.revision,p.id IS NOT NULL AS wasPublished,p.sync_generation
             FROM studio_drafts d LEFT JOIN studio_publications p ON p.id=d.id WHERE d.id=?`).bind(id),
     ]);
-    const row = results[2].results[0];
+    const row = results[3].results[0];
     if (!row) throw new RequestError(404, "没有找到这篇文章。");
     if (!row.deleted || row.revision !== deletedVersion) throw conflict();
     await cleanDeletedImages(env, id);
-    return Response.json({ok:true,id,deleted:true,revision:row.revision,wasPublished:Boolean(row.wasPublished)});
+    const response = {ok:true,id,deleted:true,revision:row.revision,wasPublished:Boolean(row.wasPublished)};
+    if (row.wasPublished) response.sync = {...await requestReleaseSync(env,row.sync_generation,transport),revision:row.revision};
+    return Response.json(response);
 }
 
 async function publishDraft(db, id, expected) {
     const article = await loadDraft(db, id);
     if (article.revision !== expected) throw conflict();
-    if (article.publishedRevision === expected) return article;
+    const readGeneration = () => db.prepare(`SELECT p.sync_generation FROM studio_publications p
+        JOIN studio_drafts d ON d.id=p.id WHERE p.id=?1 AND p.revision=?2 AND d.revision=?2 AND d.deleted=0`).bind(id,expected);
+    if (article.publishedRevision === expected) {
+        const row = await readGeneration().first();
+        if (!row) throw conflict();
+        return {article,generation:row.sync_generation};
+    }
     if (!article.title || !article.body.trim()) throw new RequestError(400, "请填写标题和正文后再发布。");
     if (article.date > today()) throw new RequestError(400, "发布日期晚于北京时间今天，请调整日期后再发布。");
     let names;
@@ -269,14 +290,19 @@ async function publishDraft(db, id, expected) {
     if (images.results.length !== names.size) throw new RequestError(400, "正文或封面引用了未上传到本篇文章的图片。");
     // Compare again inside the write so an autosave during Markdown parsing cannot publish a stale draft.
     const markdown = serializeMarkdown(article);
-    const changed = await db.prepare(`
-        INSERT INTO studio_publications(id,revision,markdown,assets,taxonomy)
-        SELECT id,revision,?,?,? FROM studio_drafts WHERE id=? AND revision=? AND deleted=0
-        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,markdown=excluded.markdown,assets=excluded.assets,taxonomy=excluded.taxonomy
-        RETURNING revision
-    `).bind(markdown, JSON.stringify(images.results), indexTaxonomy(markdown), id, expected).first();
-    if (!changed) throw conflict();
-    return { ...article, publishedRevision: expected };
+    const pending = `FROM studio_drafts d LEFT JOIN studio_publications p ON p.id=d.id
+        WHERE d.id=?1 AND d.revision=?2 AND d.deleted=0 AND COALESCE(p.revision,0)<>d.revision`;
+    const [, , current] = await db.batch([
+        queueWhen(db,"SELECT 1 " + pending,id,expected),
+        db.prepare(`INSERT INTO studio_publications(id,revision,markdown,assets,taxonomy,sync_generation)
+            SELECT d.id,d.revision,?3,?4,?5,(SELECT wanted FROM studio_publication_dispatch WHERE id=1) ${pending}
+            ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,markdown=excluded.markdown,assets=excluded.assets,
+            taxonomy=excluded.taxonomy,sync_generation=excluded.sync_generation`)
+            .bind(id,expected,markdown,JSON.stringify(images.results),indexTaxonomy(markdown)),
+        readGeneration(),
+    ]);
+    if (!current.results.length) throw conflict();
+    return {article:{...article,publishedRevision:expected},generation:current.results[0].sync_generation};
 }
 
 function sniffImage(b) {
@@ -348,7 +374,7 @@ export async function handlePublications(env, url) {
     throw new RequestError(404, "发布地址不存在。");
 }
 
-export async function handleStudio(request, env, url) {
+export async function handleStudio(request, env, url, transport = githubSync) {
     const db = env.DB;
     const route = url.pathname.slice("/api/studio".length);
     const method = request.method;
@@ -360,7 +386,7 @@ export async function handleStudio(request, env, url) {
             json_extract(d.doc,'$.date') AS date,d.revision,COALESCE(p.revision,0) AS publishedRevision
             ${articleJoin} ORDER BY d.updated_at DESC,d.id`).all();
         const articles = results.map(row => ({ ...row, categories: JSON.parse(row.categories ?? "[]") }));
-        return Response.json({ articles, ...await allTerms(db) });
+        return Response.json({ articles, ...await allTerms(db), sync:{configured:await syncConfigured(env,transport)} });
     }
     if (route === "/articles" && method === "POST") {
         const fields = await readFields(request);
@@ -375,7 +401,7 @@ export async function handleStudio(request, env, url) {
         const fields = await readFields(request);
         if (!["categories","tags"].includes(fields.kind)) throw new RequestError(400, "请选择分类或标签。");
         const name = term(fields.name);
-        if (method === "DELETE") return deleteTerm(db, fields.kind, name);
+        if (method === "DELETE") return deleteTerm(env, fields.kind, name, transport);
         await db.prepare("INSERT INTO studio_terms(kind,name) VALUES (?,?) ON CONFLICT(kind,name) DO UPDATE SET deleted=0").bind(fields.kind, name).run();
         return Response.json(await allTerms(db));
     }
@@ -384,10 +410,12 @@ export async function handleStudio(request, env, url) {
     const [, rawId, action, filename] = match;
     const id = requireId(rawId);
     if (!action && method === "GET") return Response.json({ article: await loadDraft(db, id) });
-    if (!action && method === "DELETE") return deleteArticle(env, id, await readFields(request));
+    if (!action && method === "DELETE") return deleteArticle(env, id, await readFields(request),transport);
     if (!action && method === "PUT") return Response.json({ article: await saveDraft(db, id, await readFields(request, DOC_BYTES + 8192)) });
     if (action === "publish" && !filename && method === "POST") {
-        return Response.json({ article: await publishDraft(db, id, revision((await readFields(request)).revision)) });
+        const {article,generation} = await publishDraft(db,id,revision((await readFields(request)).revision));
+        const sync = await requestReleaseSync(env,generation,transport);
+        return Response.json({article,sync:{...sync,revision:article.publishedRevision}});
     }
     if (action === "images" && !filename && method === "POST") return uploadImage(request, env, id);
     if (action === "images" && filename && method === "GET") return serveImage(env, id, filename, false);

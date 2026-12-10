@@ -32,7 +32,8 @@ export function configuration(env) {
     const hosts = new Set([url.host]);
     if (!url.port) hosts.add(url.host + (local ? ":80" : ":443"));
     return { publicOrigin:url.origin, hosts, ingress, ip, port, dataDir:env.DATA_DIR,
-        signing:env.AUTHOR_SIGNING_KEY, bootstrap:env.OWNER_BOOTSTRAP_TOKEN };
+        signing:env.AUTHOR_SIGNING_KEY, bootstrap:env.OWNER_BOOTSTRAP_TOKEN,
+        githubAppWrapKey:env.GITHUB_APP_WRAP_KEY };
 }
 
 class BoundaryError extends Error {
@@ -76,7 +77,8 @@ export function startServer(config) {
     const keys = {AUTHOR_SIGNING_KEY:signingKey(dir, config.signing), OWNER_BOOTSTRAP_TOKEN:bootstrapToken(dir, config.bootstrap)};
     const media = openMedia(dir);
     const db = openDatabase(dir);
-    const base = {AUTH_MODE:"password", PUBLIC_ORIGIN:config.publicOrigin, DB:db, MEDIA:media, ...keys};
+    const base = {AUTH_MODE:"password", PUBLIC_ORIGIN:config.publicOrigin, DB:db, MEDIA:media,
+        GITHUB_APP_WRAP_KEY:config.githubAppWrapKey, ...keys};
     const server = http.createServer(async (incoming, outgoing) => {
         try {
             const {request, address} = requestForWorker(incoming, config);

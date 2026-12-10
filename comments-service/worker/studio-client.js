@@ -6,6 +6,8 @@ export const studioClient = String.raw`
   const kinds = { categories: '分类', tags: '标签' };
   const strings = ['title','description','body','date'];
   const library = { articles: [], categories: [], tags: [] };
+  const publicationRequests = new Map();
+  let recheckAuthorization = false;
   const panel = $('articles-panel'), management = panel.dataset.layout === 'manage';
   const lastArticleKey = 'jimmy-studio-last-article';
   let ready = false, booting = false, catalogError = '';
@@ -125,15 +127,45 @@ export const studioClient = String.raw`
     }
     emitCatalog();
   }
+  function syncMessage(status) {
+    switch (status) {
+      case 'requested': return 'GitHub 已接受同步请求。';
+      case 'queued': return '已进入同步队列。';
+      case 'fallback': return library.sync?.configured
+        ? '即时同步尚未确认，定时任务将继续检查。'
+        : '等待定时同步，约每十分钟检查一次。';
+      default: return library.sync?.configured
+        ? '等待博客同步。'
+        : '等待定时同步，约每十分钟检查一次。';
+    }
+  }
+  function publicationMessage(verified) {
+    const revision = article.publishedRevision || 0;
+    const newerDraft = article.revision > revision || edited !== saved;
+    if (!revision) return library.sync?.configured
+      ? '草稿仅你可见。发布时将请求 GitHub 同步。'
+      : '草稿仅你可见。发布后将由定时任务同步。';
+    if (verified) return newerDraft ? '上次发布的版本已上线，当前修改仍是草稿。' : '这篇文章已上线。';
+    if (newerDraft) return '当前修改仍是草稿。上次提交的版本尚未确认上线。';
+    const last = publicationRequests.get(article.id);
+    const status = last?.revision === revision ? last.status : null;
+    return '已提交发布。' + syncMessage(status) + '等待上线确认。';
+  }
   function publicationUI() {
     if (!article) return;
-    const rev = article.publishedRevision || 0;
     const verified = liveReceipt(article);
-    $('pub-state').textContent = rev === 0 ? '草稿仅你可见。' : verified
-      ? (article.revision > rev || edited !== saved ? '上次发布的版本已上线，当前修改仍是草稿。' : '这篇文章已上线。')
-      : '已提交发布，正在等待博客同步。通常约十分钟开始同步，部署可能需要更久。';
+    $('pub-state').textContent = publicationMessage(verified);
     $('live').hidden = !verified;
     if (verified) $('live').href = site + '/p/' + encodeURIComponent(article.id) + '/'; else $('live').removeAttribute('href');
+  }
+  async function refreshAuthorization() {
+    if (!recheckAuthorization || document.hidden) return;
+    recheckAuthorization = false;
+    try {
+      const {sync} = await request(endpoint);
+      library.sync = {configured: sync?.configured === true};
+      publicationUI();
+    } catch { recheckAuthorization = true; }
   }
   async function checkReceipt() {
     if (receiptRequest) return receiptRequest;
@@ -327,9 +359,10 @@ export const studioClient = String.raw`
         throw error;
       }
       library.articles = library.articles.filter(row => row.id !== id);
+      publicationRequests.delete(id);
       clearEditor();
       const done = result.wasPublished
-        ? '《' + title + '》已从写作室删除，公开页面将在博客同步后下线。'
+        ? '《' + title + '》已从写作室删除。' + syncMessage(result.sync?.status) + '同步部署完成后，公开页面将下线。'
         : '已删除草稿《' + title + '》。';
       if (!management && library.articles.length) {
         try { await open(library.articles[0].id); }
@@ -362,7 +395,7 @@ export const studioClient = String.raw`
         report('已删除' + label + '。目录刷新失败，请重新打开写作室查看最新版本。');
         return;
       }
-      report('已删除' + label + '。');
+      report('已删除' + label + '。' + (result.sync ? '公开版本已提交更新。' + syncMessage(result.sync.status) : ''));
       requestAnimationFrame(() => $('close-terms').focus());
     }, report);
   }
@@ -467,11 +500,18 @@ export const studioClient = String.raw`
   $('publish').onclick=()=>exclusive(async()=>{
     if(!$('title').value.trim() || !$('body').value.trim()) throw Error('请先填写文章标题和正文，再发布。');
     await flush();
-    if(article.publishedRevision===article.revision){publicationUI();return;}
+    if(article.publishedRevision===article.revision && liveReceipt(article)){publicationUI();return;}
     let result;
     try { result=await request(articleURL()+'/publish','POST',{revision:article.revision}); }
     catch(e) { if(e.status===409){conflict=true;updateSave();} throw e; }
-    show(result.article); checkReceipt();
+    const row = result.article;
+    const sync = result.sync;
+    if (sync?.revision === row.publishedRevision && ['requested','queued','fallback'].includes(sync.status)) {
+      publicationRequests.set(row.id, {revision:sync.revision, status:sync.status});
+    } else {
+      publicationRequests.delete(row.id);
+    }
+    show(row); checkReceipt();
   });
   $('retry').onclick=()=>exclusive(flush);
   $('copy').onclick=()=>exclusive(async()=>{
@@ -517,6 +557,8 @@ export const studioClient = String.raw`
   document.addEventListener('studio:request-library',emitCatalog);
   document.addEventListener('studio:retry-library',()=>{if(catalogError&&!booting&&!busy)boot();});
   window.addEventListener('hashchange',updateLayoutLink);
+  $('github-config')?.addEventListener('click',()=>{recheckAuthorization = true;});
+  window.addEventListener('focus',refreshAuthorization);
   updateLayoutLink();
   $('switch-layout')?.addEventListener('click',event=>{
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -538,7 +580,7 @@ export const studioClient = String.raw`
   window.addEventListener('online',()=>{if(failed&&!conflict&&!busy)exclusive(flush);checkReceipt();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden && !busy && article && edited!==saved && !conflict)flush().catch(e=>notice(e.message));
-    if(!document.hidden)checkReceipt();
+    if(!document.hidden){checkReceipt();refreshAuthorization();}
   });
   setInterval(()=>{if(!document.hidden && library.articles.some(row=>row.publishedRevision && !liveReceipt(row)))checkReceipt();},60000);
   async function boot() {

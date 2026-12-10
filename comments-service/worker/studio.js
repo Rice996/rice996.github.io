@@ -15,6 +15,7 @@ function masthead(layout, logout) {
         <nav class="section-nav" aria-label="后台栏目">
             <a id="nav-articles" href="#articles" aria-controls="articles-panel" aria-current="page">${icon("notebook")}文章</a>
             <a id="nav-comments" href="#comments" aria-controls="comments-panel">${icon("message")}评论管理</a>
+            <a id="github-config" href="/studio/github" target="_blank" rel="noopener" title="在新标签页配置发布授权">${icon("sliders")}配置发布授权</a>
         </nav>
         <div class="account">
             <a id="switch-layout" class="layout-switch" href="?layout=${other.key}" aria-label="切换到${other.name}">${icon("window")}<span>切换到${other.name}</span></a>

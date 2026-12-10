@@ -49,7 +49,7 @@ function backend() {
         ["a",initial("a","Alpha",1,0)], ["b",initial("b","旧文",2,2)], ["c",initial("c","另一篇",4,2)],
     ]);
     Object.assign(docs.get("b"),{categories:["随笔"],description:"文章摘要"});
-    const api = {docs,calls:[],receipts:{b:{revision:2},c:{revision:2}},beforeSave:null};
+    const api = {docs,calls:[],receipts:{b:{revision:2},c:{revision:2}},beforeSave:null,configured:false,publishStatus:"fallback"};
     api.fetch = async (url, opts = {}) => {
         const method=opts.method || "GET";
         api.calls.push([method,url]);
@@ -57,12 +57,18 @@ function backend() {
         if (url === "/api/studio") return Response.json({
             articles:[...docs.values()].map(({id,title,date,revision,publishedRevision,categories,description})=>
                 ({id,title,date,revision,publishedRevision,categories,description,internal:"never export this property"})),
-            categories:["随笔"],tags:["周记"],
+            categories:["随笔"],tags:["周记"],sync:{configured:api.configured},
         });
         if (url === "/api/studio/articles" && method === "POST") {
             const row=initial("new","",1,0);
             row.body="";
             docs.set("new",row); return Response.json({article:row},{status:201});
+        }
+        if (url.endsWith("/publish") && method === "POST") {
+            const row = docs.get(url.split("/").at(-2));
+            assert.equal(JSON.parse(opts.body).revision,row.revision);
+            row.publishedRevision = row.revision;
+            return Response.json({article:row,sync:{status:api.publishStatus,revision:api.syncRevision ?? row.revision}});
         }
         const id=url.split("/").at(-1), row=docs.get(id);
         assert.ok(row,"unexpected API request: "+url);
@@ -117,6 +123,7 @@ function client(api, layout, url, storage = new Map()) {
     const input = (id,value,type="input")=>{el(id).value=value;el(id).dispatchEvent(new Event(type));};
     return {
         el,nav,snapshots,event,input,location,storage,boot:()=>event("studio:open-articles"),
+        windowEvent:type=>win.dispatchEvent(new Event(type)),
         autosave:()=>{const pending=[...timers.values()];timers.clear();pending.forEach(fn=>fn());},
     };
 }
@@ -222,4 +229,57 @@ test("a metadata validation error blocks switching layouts until the field is co
     assert.equal(ui.nav.length,1);
     assert.equal(api.docs.get("a").date,"2025-01-03");
     assert.equal(api.docs.get("a").body,"只保存在编辑器中的修改");
+});
+
+for (const layout of ["write","manage"]) {
+    test(layout + " distinguishes dispatch acknowledgement from verified deployment",async()=>{
+        const api = backend();
+        api.configured = true;
+        api.publishStatus = "requested";
+        const ui = client(api,layout,"/studio?layout=" + layout + "&article=a");
+        ui.boot(); await settle();
+        assert.match(ui.el("pub-state").textContent,/发布时将请求 GitHub 同步/);
+        ui.el("publish").click(); await settle();
+        assert.match(ui.el("pub-state").textContent,/GitHub 已接受同步请求/);
+        assert.equal(ui.el("live").hidden,true);
+        ui.input("body","新增的文字");
+        assert.match(ui.el("pub-state").textContent,/当前修改仍是草稿/);
+        assert.doesNotMatch(ui.el("pub-state").textContent,/GitHub 已接受/);
+        ui.autosave(); await settle();
+        const current = api.docs.get("a");
+        api.publishStatus = "queued";
+        ui.el("publish").click(); await settle();
+        assert.match(ui.el("pub-state").textContent,/已进入同步队列/);
+        assert.equal(ui.el("live").hidden,true);
+        api.receipts.a = {revision:current.publishedRevision-1};
+        ui.windowEvent("online"); await settle();
+        assert.equal(ui.el("live").hidden,true);
+        api.receipts.a = {revision:current.publishedRevision};
+        ui.windowEvent("online"); await settle();
+        assert.match(ui.el("pub-state").textContent,/这篇文章已上线/);
+        assert.equal(ui.el("live").hidden,false);
+        assert.equal(ui.el("live").href,"https://rice996.github.io/p/a/");
+    });
+}
+
+test("falls back to scheduled sync, retries an unconfirmed publication after authorization",async()=>{
+    const api=backend(), ui=client(api,"write","/studio?layout=write&article=a");
+    ui.boot(); await settle();
+    ui.el("publish").click(); await settle();
+    assert.match(ui.el("pub-state").textContent,/等待定时同步/);
+    assert.equal(ui.el("live").hidden,true);
+    ui.el("github-config").click();
+    api.configured=true; ui.windowEvent("focus"); await settle();
+    ui.el("publish").click(); await settle();
+    assert.match(ui.el("pub-state").textContent,/即时同步尚未确认，定时任务将继续检查/);
+    api.publishStatus="requested"; ui.el("publish").click(); await settle();
+    assert.match(ui.el("pub-state").textContent,/GitHub 已接受/);
+    assert.equal(api.calls.filter(([,path])=>path==="/api/studio/articles/a/publish").length,3);
+    const reopened=client(api,"manage","/studio?layout=manage&article=a");
+    reopened.boot(); await settle();
+    assert.doesNotMatch(reopened.el("pub-state").textContent,/GitHub 已接受/);
+    api.syncRevision=0;
+    reopened.el("publish").click(); await settle();
+    assert.doesNotMatch(reopened.el("pub-state").textContent,/GitHub 已接受/);
+    assert.equal(reopened.el("live").hidden,true);
 });

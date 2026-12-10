@@ -1,5 +1,6 @@
 import { renderStudio } from "./studio.js";
 import { getOwnerSession, handlePasswordAuth, ownerReturnPath } from "./password-auth.js";
+import { handleGitHubSetup } from "./github-publish-app.js";
 import { handlePublications, handleStudio } from "./editor-api.js";
 import { readFields, RequestError } from "./http.js";
 
@@ -207,7 +208,8 @@ async function handle(request, env, url) {
         return publishComment(request, env);
     }
     const studioAPI = url.pathname === "/api/studio" || url.pathname.startsWith("/api/studio/");
-    if (studioAPI || ["/studio", "/author", "/admin", "/api/admin", "/api/moderate"].includes(url.pathname)) {
+    const githubSetup = url.pathname === "/studio/github" || url.pathname.startsWith("/studio/github/");
+    if (studioAPI || githubSetup || ["/studio", "/author", "/admin", "/api/admin", "/api/moderate"].includes(url.pathname)) {
         const isAuthorRoute = url.pathname === "/author";
         let path;
         if (isAuthorRoute) {
@@ -228,7 +230,7 @@ async function handle(request, env, url) {
             }
         }
         if (!authenticated) {
-            if (request.method === "GET" && (isAuthorRoute || url.pathname === "/studio" || url.pathname === "/admin")) {
+            if (request.method === "GET" && (isAuthorRoute || ["/studio", "/admin", "/studio/github"].includes(url.pathname))) {
                 let returnTo = url.pathname;
                 if (isAuthorRoute) returnTo = "/author?" + new URLSearchParams({ path });
                 if (url.pathname === "/studio") returnTo = ownerReturnPath(url.pathname + url.search);
@@ -237,6 +239,10 @@ async function handle(request, env, url) {
                 return new Response(null, { status: 302, headers: { Location: login + "?" + new URLSearchParams({ return_to: returnTo }) } });
             }
             throw new RequestError(401, "请先登录管理后台。");
+        }
+        if (githubSetup) {
+            if (request.method !== "GET" && origin !== url.origin) throw new RequestError(403, "请从博主后台配置发布授权。");
+            return handleGitHubSetup(request, env, url);
         }
         if (studioAPI) {
             if (request.method !== "GET" && origin !== url.origin) throw new RequestError(403, "请从写作后台操作。");
@@ -283,7 +289,9 @@ export default {
         }
         response.headers.set("Cache-Control", "no-store");
         response.headers.set("X-Content-Type-Options", "nosniff");
-        if (url.pathname === "/author") response.headers.set("Referrer-Policy", "no-referrer");
+        if (url.pathname === "/author" || url.pathname.startsWith("/studio/github")) {
+            response.headers.set("Referrer-Policy", "no-referrer");
+        }
         if (url.pathname === "/api/comments") {
             response.headers.set("Vary", "Origin");
             if (request.headers.get("Origin") === BLOG_ORIGIN) response.headers.set("Access-Control-Allow-Origin", BLOG_ORIGIN);

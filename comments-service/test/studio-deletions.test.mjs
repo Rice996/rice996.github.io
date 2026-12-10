@@ -134,7 +134,8 @@ test("article deletion reserves slugs, redacts bodies, emits only public tombsto
     assert.equal((await request(endpoint,"DELETE",{revision:saved.revision,publishedRevision:0})).status,409);
     const expected = {revision:saved.revision,publishedRevision:saved.publishedRevision};
     const receipt = await ok(endpoint,"DELETE",expected);
-    assert.deepEqual(receipt,{ok:true,id:"welcome",deleted:true,revision:saved.revision+1,wasPublished:true});
+    assert.deepEqual(receipt,{ok:true,id:"welcome",deleted:true,revision:saved.revision+1,wasPublished:true,
+        sync:{status:"fallback",revision:saved.revision+1}});
     assert.deepEqual(await ok(endpoint,"DELETE",expected),receipt);
     assert.equal((await request(endpoint)).status,404);
     assert.equal((await request(posts,"POST",{id:"welcome"})).status,409);

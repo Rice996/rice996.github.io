@@ -9,7 +9,13 @@
 1. 新建文章，输入标题和正文。停笔后，等保存状态显示已保存，就可以关掉页面，下次登录继续写。修改已经发表的文章也会先保存为私密草稿。
 2. 在分类和标签处选择已有名称，也可以输入新名称。比如把文章放进「生活」分类，再加上「读书」和「周末」两个标签。文章上线后，读者可以从相应的分类页或标签页找到它。
 3. 在编辑区上传图片，插入正文或设为封面。草稿及其未发布配图只有博主可以查看。
-4. 写完点「发布」。后台保存这次发布的版本，GitHub Actions 大约每 10 分钟检查一次，自动将文章和图片存回仓库并更新博客。排队和构建还需要一点时间。以后继续编辑草稿，不会改变本次发布的内容。
+4. 写完点「发布」。开启即时同步后，后台保存发布版本，并立即请求 GitHub 运行同步工作流。排队、构建和部署仍需时间；在后台看到「已上线」即可分享。继续修改的草稿要等下次发布才会公开。
+
+### 配置即时同步
+
+只有博主可以打开[发布授权](https://jimmy-rice996-comments.validbench128.chatgpt.site/studio/github)。在自己的 Rice996 账号下创建私有 GitHub App，安装时选择 **Only select repositories** 并且只勾选 **Rice996/rice996.github.io**，再回到后台验证。应用取得这个仓库的 Actions 写权限和元数据读权限；它的服务端代码仅请求在 `master` 上运行 `sync-publications.yml`。正式的同步工作流使用自己的临时权限，把明确发布的版本存入 GitHub。
+
+保存私密草稿和发表访客评论不会请求发布。若未连接或即时请求失败，GitHub 仍按约 10 分钟的计划检查。要撤销应用的 GitHub 权限，可在 GitHub 的 **Settings → Applications → Installed GitHub Apps** 卸载它。
 
 如果很久没有更新，GitHub 可能会暂停定时工作流。遇到发布长时间排队时，可以到仓库的 **Actions** 查看内容同步工作流，重新启用或手动运行。[GitHub 定时工作流说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 

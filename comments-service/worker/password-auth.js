@@ -27,6 +27,7 @@ function authResponse(body, status, headers = {}) {
 }
 
 export function ownerReturnPath(value) {
+    if (value === "/studio/github") return value;
     if (typeof value === "string" && value.length <= 4096 && /^\/studio(?:[?#]|$)/.test(value)) {
         const requested = new URL(value, "https://local.invalid");
         const params = new URLSearchParams();

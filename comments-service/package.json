@@ -1,0 +1,11 @@
+{
+  "name": "jimmy-blog-comments",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild worker/index.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/server/index.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

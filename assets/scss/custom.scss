@@ -1,3 +1,92 @@
-/*
-    You can add your own custom styles here.
-*/
+.discussion {
+    padding: var(--card-padding);
+    border-radius: var(--card-border-radius);
+    background: var(--card-background);
+    box-shadow: var(--shadow-l1);
+    color: var(--card-text-color-main);
+    overflow-wrap: anywhere;
+
+    h2, h3, p { margin: 0; }
+    h2 { font-size: 2.2rem; }
+    h3 { font-size: 1.7rem; }
+    [hidden] { display: none; }
+    .discussion-hint, .discussion-feedback, .discussion-list-status, time {
+        color: var(--card-text-color-secondary);
+        font-size: 1.4rem;
+        line-height: 1.6;
+    }
+    .discussion-hint { margin: .8rem 0 1.8rem; }
+    .discussion-form {
+        display: grid;
+        gap: .8rem;
+    }
+    label { font-weight: 600; }
+    input, textarea {
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid var(--card-text-color-secondary);
+        border-radius: .6rem;
+        padding: .9rem 1.1rem;
+        background: var(--card-background);
+        color: inherit;
+        font: inherit;
+        line-height: 1.5;
+    }
+    input { max-width: 26rem; margin-bottom: .8rem; }
+    textarea { resize: vertical; min-height: 8rem; }
+    button {
+        cursor: pointer;
+        font: inherit;
+        &:disabled { cursor: wait; opacity: .65; }
+    }
+    :focus-visible { outline: 2px solid var(--accent-color); outline-offset: 3px; }
+    .discussion-submit {
+        justify-self: start;
+        margin-top: .5rem;
+        padding: .75rem 1.5rem;
+        border: 0;
+        border-radius: .6rem;
+        color: var(--accent-color-text);
+        background: var(--accent-color);
+    }
+    .discussion-link {
+        border: 0;
+        padding: .4rem 0;
+        background: transparent;
+        color: var(--accent-color);
+        font-size: 1.4rem;
+        text-decoration: underline;
+        text-underline-offset: .2em;
+    }
+    .discussion-replying, .discussion-list-heading, .discussion-author {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: .4rem 1rem;
+    }
+    .discussion-replying[hidden] { display: none; }
+    .discussion-list-heading {
+        justify-content: space-between;
+        margin: 2rem 0 .5rem;
+        border-top: 1px solid var(--card-separator-color);
+        padding-top: 2rem;
+    }
+    ol { list-style: none; margin: 0; padding: 0; }
+    li { margin-top: 1.6rem; }
+    .discussion-list > li + li {
+        border-top: 1px solid var(--card-separator-color);
+        padding-top: 1.6rem;
+    }
+    .discussion-list > li > ol {
+        padding-inline-start: 1.4rem;
+        border-inline-start: 2px solid var(--card-separator-color);
+    }
+    .discussion-text { white-space: pre-wrap; line-height: 1.65; margin: .4rem 0; }
+    .discussion-owner {
+        border: 1px solid currentColor;
+        border-radius: .4rem;
+        padding: .1rem .45rem;
+        color: var(--accent-color);
+        font-size: 1.2rem;
+    }
+}

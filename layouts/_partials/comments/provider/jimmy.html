@@ -1,0 +1,30 @@
+{{- if or (eq .Section "post") (eq .RelPermalink (relURL "guestbook/")) -}}
+<section class="discussion" id="comments" aria-labelledby="comments-heading"
+         data-endpoint="{{ site.Params.comments.endpoint }}" data-path="{{ .RelPermalink }}">
+    <h2 id="comments-heading">{{ if eq .Section "post" }}文章讨论{{ else }}访客留言{{ end }}</h2>
+    <p class="discussion-hint">用昵称就能留言或回复，审核后公开显示。</p>
+    <noscript><p>请开启 JavaScript 以查看和发表留言。</p></noscript>
+    <div class="discussion-interactive" hidden>
+        <form class="discussion-form">
+            <div class="discussion-replying" hidden>
+                <span></span>
+                <button type="button" class="discussion-link" data-cancel>取消回复</button>
+            </div>
+            <label for="discussion-nickname">昵称</label>
+            <input id="discussion-nickname" name="nickname" type="text" autocomplete="nickname" required maxlength="40">
+            <label for="discussion-body">留言内容</label>
+            <textarea id="discussion-body" name="body" rows="4" required maxlength="2000"></textarea>
+            <button class="discussion-submit" type="submit">提交留言</button>
+            <p class="discussion-feedback" role="status"></p>
+        </form>
+        <div class="discussion-list-heading">
+            <h3>已发布的留言</h3>
+            <button type="button" class="discussion-link" data-refresh>刷新留言</button>
+        </div>
+        <p class="discussion-list-status" role="status"></p>
+        <ol class="discussion-list"></ol>
+    </div>
+</section>
+{{- $script := resources.Get "js/discussion.js" | minify | fingerprint -}}
+<script src="{{ $script.RelPermalink }}" integrity="{{ $script.Data.Integrity }}" defer></script>
+{{- end -}}

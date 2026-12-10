@@ -49,7 +49,6 @@ SortBy              = "default"
 
 ## Comments
 [comments]
-    enabled = false
-
-    # See all the available configurations at https://github.com/CaiJimmy/hugo-theme-stack/blob/master/config/_default/params.toml
-    # Copy the configurations you need from there and paste it here.
+    enabled = true
+    provider = "jimmy"
+    endpoint = "https://jimmy-rice996-comments.validbench128.chatgpt.site/api/comments"

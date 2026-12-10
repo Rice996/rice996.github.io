@@ -58,12 +58,13 @@
         text-decoration: underline;
         text-underline-offset: .2em;
     }
-    .discussion-replying, .discussion-list-heading, .discussion-author {
+    .discussion-replying, .discussion-list-heading, .discussion-author, .discussion-identity {
         display: flex;
         align-items: baseline;
         flex-wrap: wrap;
         gap: .4rem 1rem;
     }
+    .discussion-identity { justify-content: flex-end; }
     .discussion-replying[hidden] { display: none; }
     .discussion-list-heading {
         justify-content: space-between;

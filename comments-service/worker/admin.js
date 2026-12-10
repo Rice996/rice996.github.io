@@ -28,7 +28,8 @@ export const adminHTML = String.raw`<!doctype html>
 </head>
 <body>
   <main>
-    <header><h1>评论管理</h1><button id="reload" type="button">刷新留言</button></header>
+    <header><h1>评论管理</h1><button id="reload" type="button">刷新评论</button></header>
+    <p>读者提交后，评论会立即显示在对应文章下。你可以在这里回复或删除评论。</p>
     <p id="status" role="status"></p>
     <a id="signin" href="/admin" hidden>重新打开管理页登录</a>
     <div id="lists" aria-busy="true"></div>
@@ -78,6 +79,7 @@ export const adminHTML = String.raw`<!doctype html>
     }
 
     function articleLink(path) {
+      if (path === '/guestbook/') return document.createTextNode('旧留言板');
       try {
         const url = new URL(path, blogOrigin);
         if (url.origin === blogOrigin && !url.username && !url.password) {
@@ -132,7 +134,7 @@ export const adminHTML = String.raw`<!doctype html>
       meta.append(time, ' · ', articleLink(comment.path));
       if (comment.parent_id != null && parents.has(comment.parent_id)) {
         const parent = parents.get(comment.parent_id);
-        const link = element('a', '查看 ' + parent.nickname + ' 的原留言');
+        const link = element('a', '查看 ' + parent.nickname + ' 的原评论');
         link.href = '#comment-' + parent.id;
         meta.append(' · ', link);
       }
@@ -140,7 +142,7 @@ export const adminHTML = String.raw`<!doctype html>
       const pending = comment.status === 'pending';
       if (pending) actions.append(button('通过并公开', () => moderate(comment.id, 'approve')));
       actions.append(button(pending ? '拒绝并删除' : '删除', () => {
-        if (window.confirm('删除这条留言及其所有回复？删除后无法恢复。')) moderate(comment.id, 'delete');
+        if (window.confirm('删除这条评论及其所有回复？删除后无法恢复。')) moderate(comment.id, 'delete');
       }));
       card.append(heading, meta, element('p', comment.body, 'body'), actions);
       if (!pending && !comment.is_owner) card.append(replyEditor(comment));
@@ -150,14 +152,15 @@ export const adminHTML = String.raw`<!doctype html>
     function render(comments) {
       const parents = new Map(comments.map(comment => [comment.id, comment]));
       const content = document.createDocumentFragment();
-      for (const [state, title, empty] of [
-        ['pending', '待审核', '没有待审核的留言。'],
-        ['approved', '已公开', '尚无公开留言。']
+      for (const [state, title] of [
+        ['approved', '已公开评论'],
+        ['pending', '历史待审核评论']
       ]) {
         const group = comments.filter(comment => comment.status === state);
+        if (state === 'pending' && !group.length) continue;
         const section = element('section');
         section.append(element('h2', title + '（' + group.length + '）'));
-        if (group.length === 0) section.append(element('p', empty));
+        if (group.length === 0) section.append(element('p', '还没有公开评论。'));
         for (const comment of group) section.append(commentCard(comment, parents));
         content.append(section);
       }
@@ -167,7 +170,7 @@ export const adminHTML = String.raw`<!doctype html>
 
     async function load() {
       const data = await request('/api/admin');
-      if (!Array.isArray(data.comments)) throw new Error('无法读取留言列表。');
+      if (!Array.isArray(data.comments)) throw new Error('无法读取评论列表。');
       render(data.comments);
       stale = false;
       signin.hidden = true;
@@ -176,10 +179,10 @@ export const adminHTML = String.raw`<!doctype html>
     async function refresh() {
       if (busy) return;
       setBusy(true);
-      status.textContent = '正在加载留言…';
+      status.textContent = '正在加载评论…';
       try {
         await load();
-        status.textContent = '留言已更新。';
+        status.textContent = '评论列表已更新。';
       } catch (error) {
         status.textContent = '加载失败。' + error.message;
       } finally {
@@ -201,9 +204,9 @@ export const adminHTML = String.raw`<!doctype html>
         stale = true;
         if (action === 'reply') drafts.delete(id);
         await load();
-        status.textContent = { approve: '留言已公开。', delete: '留言已删除。', reply: '回复已发布。' }[action];
+        status.textContent = { approve: '评论已公开。', delete: '评论已删除。', reply: '回复已发布。' }[action];
       } catch (error) {
-        status.textContent = (stale ? '操作已保存，请刷新留言。' : '操作未获确认，请刷新核对。') + error.message;
+        status.textContent = (stale ? '操作已保存，请刷新评论。' : '操作未获确认，请刷新核对。') + error.message;
       } finally {
         setBusy(false);
       }

@@ -46,8 +46,8 @@
 
 建站使用 [Stack 官方模板](https://github.com/CaiJimmy/hugo-theme-stack-starter) 和 [Hugo Theme Stack](https://github.com/CaiJimmy/hugo-theme-stack)。
 
-## 留言和回复
+## 文章评论和回复
 
-访客可以在文章下方参与讨论，也可以到[留言板](https://rice996.github.io/guestbook/)单独留言。填写昵称和内容即可提交，每条留言和回复都在审核通过后公开。每篇文章的讨论随文章网址保存，发布后请尽量保留原来的 `slug`。
+打开一篇文章，在「文章讨论」填写昵称和内容即可发表，也可以点击某条评论下面的「回复」。评论和回复都会立即公开。正在阅读这篇文章的其他人约每 3 秒收到更新，切回页面时也会刷新。每篇文章的讨论随文章网址保存，发布后请尽量保留原来的 `slug`。
 
-博主可在[留言管理后台](https://jimmy-rice996-comments.validbench128.chatgpt.site/admin)查看待审留言、审核并回复。通过后台发表的回复会显示「博主」标记。
+博主可在文章讨论区点击「博主登录」。使用博主账号登录后，会回到这篇文章。此时发表的评论或回复会带有「博主」标记。使用完毕可以点击「退出博主身份」。如需处理不合适的评论，可打开[管理后台](https://jimmy-rice996-comments.validbench128.chatgpt.site/admin)。

@@ -1,25 +1,32 @@
 {{- if or (eq .Section "post") (eq .RelPermalink (relURL "guestbook/")) -}}
 <section class="discussion" id="comments" aria-labelledby="comments-heading"
          data-endpoint="{{ site.Params.comments.endpoint }}" data-path="{{ .RelPermalink }}">
-    <h2 id="comments-heading">{{ if eq .Section "post" }}文章讨论{{ else }}访客留言{{ end }}</h2>
-    <p class="discussion-hint">用昵称就能留言或回复，审核后公开显示。</p>
-    <noscript><p>请开启 JavaScript 以查看和发表留言。</p></noscript>
+    <h2 id="comments-heading">{{ if eq .Section "post" }}文章讨论{{ else }}历史留言{{ end }}</h2>
+    {{ if eq .Section "post" }}<p class="discussion-hint">用昵称即可参与。评论和回复会立即公开，打开本页时自动更新。</p>{{ end }}
+    <noscript><p>请开启 JavaScript 以查看讨论。</p></noscript>
     <div class="discussion-interactive" hidden>
+        {{ if eq .Section "post" }}
         <form class="discussion-form">
+            <div class="discussion-identity">
+                <span data-identity hidden></span>
+                <a class="discussion-link" data-login referrerpolicy="no-referrer" rel="noreferrer">博主登录</a>
+                <button type="button" class="discussion-link" data-logout hidden>退出博主身份</button>
+            </div>
             <div class="discussion-replying" hidden>
                 <span></span>
                 <button type="button" class="discussion-link" data-cancel>取消回复</button>
             </div>
             <label for="discussion-nickname">昵称</label>
             <input id="discussion-nickname" name="nickname" type="text" autocomplete="nickname" required maxlength="40">
-            <label for="discussion-body">留言内容</label>
+            <label for="discussion-body">评论内容</label>
             <textarea id="discussion-body" name="body" rows="4" required maxlength="2000"></textarea>
-            <button class="discussion-submit" type="submit">提交留言</button>
+            <button class="discussion-submit" type="submit">发表评论</button>
             <p class="discussion-feedback" role="status"></p>
         </form>
+        {{ end }}
         <div class="discussion-list-heading">
-            <h3>已发布的留言</h3>
-            <button type="button" class="discussion-link" data-refresh>刷新留言</button>
+            <h3>{{ if eq .Section "post" }}全部评论{{ else }}已发布的留言{{ end }}</h3>
+            <button type="button" class="discussion-link" data-refresh>刷新</button>
         </div>
         <p class="discussion-list-status" role="status"></p>
         <ol class="discussion-list"></ol>

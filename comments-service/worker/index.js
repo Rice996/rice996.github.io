@@ -2,6 +2,7 @@ import { adminHTML } from "./admin.js";
 
 const BLOG_ORIGIN = "https://rice996.github.io";
 const MAX_JSON_BYTES = 24576;
+const AUTHOR_TTL = 3600;
 const columns = "id, parent_id, nickname, body, created_at, is_owner";
 
 class RequestError extends Error {
@@ -62,7 +63,6 @@ async function readFields(request) {
 }
 
 function articlePath(value) {
-    if (value === "/guestbook/" || value === "/guestbook") return "/guestbook/";
     if (typeof value === "string" && value.length <= 1024 && !/%2f/i.test(value)) {
         try {
             const decoded = decodeURIComponent(value);
@@ -75,6 +75,49 @@ function articlePath(value) {
         }
     }
     throw new RequestError(400, "文章地址无效。");
+}
+
+function readingPath(value) {
+    if (value === "/guestbook/" || value === "/guestbook") return "/guestbook/";
+    return articlePath(value);
+}
+
+function hex(bytes) {
+    return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function authorKey(secret, usage) {
+    if (typeof secret !== "string" || secret.trim().length < 32) {
+        throw new RequestError(503, "博主身份验证暂时不可用。");
+    }
+    return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
+}
+
+function authorMessage(path, expires, nonce) {
+    return new TextEncoder().encode(JSON.stringify(["jimmy-inline-author-v1", path, expires, nonce]));
+}
+
+async function issueToken(secret, path) {
+    const expires = Math.floor(Date.now() / 1000) + AUTHOR_TTL;
+    const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const signature = await crypto.subtle.sign("HMAC", await authorKey(secret, "sign"), authorMessage(path, expires, nonce));
+    return [expires, nonce, hex(signature)].join(".");
+}
+
+async function verifyAuthor(request, secret, path) {
+    const invalid = () => new RequestError(401, "博主身份已失效，请重新验证。");
+    const auth = request.headers.get("Authorization");
+    if (auth === null) return false;
+    if (request.headers.get("Origin") !== BLOG_ORIGIN) throw invalid();
+    const parts = /^Bearer (\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/i.exec(auth);
+    if (!parts) throw invalid();
+    const expires = Number(parts[1]);
+    const now = Math.floor(Date.now() / 1000);
+    if (expires <= now || expires > now + AUTHOR_TTL) throw invalid();
+    const signature = Uint8Array.from(parts[3].match(/../g), pair => parseInt(pair, 16));
+    const key = await authorKey(secret, "verify");
+    if (!await crypto.subtle.verify("HMAC", key, signature, authorMessage(path, expires, parts[2]))) throw invalid();
+    return true;
 }
 
 function content(value, maxLength, label) {
@@ -101,31 +144,32 @@ async function guestRateKey(db, request, nickname) {
     const identity = ip ? "ip:" + ip : "name:" + nickname.toLowerCase();
     const data = new TextEncoder().encode(selected.results[0].salt + ":" + identity);
     const digest = await crypto.subtle.digest("SHA-256", data);
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return hex(digest);
 }
 
-async function guestSubmission(request, db) {
+async function publishComment(request, env) {
+    const db = env.DB;
     const fields = await readFields(request);
-    const accepted = () => json({ ok: true, status: "pending" }, 201);
-    if (fields.website) return accepted();
     const path = articlePath(fields.path);
-    const nickname = content(fields.nickname, 40, "昵称");
+    const owner = await verifyAuthor(request, env.AUTHOR_SIGNING_KEY, path);
+    if (fields.website) return json({ ok: true, status: "published" }, 201);
+    const nickname = owner ? "Jimmy" : content(fields.nickname, 40, "昵称");
     const body = content(fields.body, 2000, "留言");
     const parent = fields.parent_id == null ? null : commentID(fields.parent_id);
-    const key = await guestRateKey(db, request, nickname);
+    const key = owner ? "site-owner" : await guestRateKey(db, request, nickname);
 
     // One SQLite write performs all checks so concurrent submissions cannot bypass them.
     const inserted = await db.prepare(`
-        INSERT INTO comments (path, parent_id, nickname, body, status, rate_key)
-        SELECT ?1, ?2, ?3, ?4, 'pending', ?5
+        INSERT INTO comments (path, parent_id, nickname, body, status, rate_key, is_owner)
+        SELECT ?1, ?2, ?3, ?4, 'approved', ?5, ?6
         WHERE (?2 IS NULL OR EXISTS (SELECT 1 FROM comments WHERE id=?2 AND path=?1 AND status='approved'))
-          AND (SELECT count(*) FROM comments WHERE rate_key=?5 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes')) < 5
+          AND (?6=1 OR (SELECT count(*) FROM comments WHERE rate_key=?5 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes')) < 5)
           AND NOT EXISTS (SELECT 1 FROM comments WHERE rate_key=?5 AND path=?1 AND body=?4 AND parent_id IS ?2
                           AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes'))
-          AND (SELECT count(*) FROM comments WHERE is_owner=0 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')) < 40
-        RETURNING id
-    `).bind(path, parent, nickname, body, key).first();
-    if (inserted) return accepted();
+          AND (?6=1 OR (SELECT count(*) FROM comments WHERE is_owner=0 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')) < 40)
+        RETURNING ${columns}
+    `).bind(path, parent, nickname, body, key, Number(owner)).first();
+    if (inserted) return json({ ok: true, status: "published", comment: inserted }, 201);
     if (parent !== null) {
         const exists = await db.prepare("SELECT id FROM comments WHERE id=? AND path=? AND status='approved'").bind(parent, path).first();
         if (!exists) throw new RequestError(409, "要回复的留言已不可用。");
@@ -164,7 +208,7 @@ async function handle(request, env, url) {
     const origin = request.headers.get("Origin");
     if (url.pathname === "/api/comments") {
         if (request.method === "GET") {
-            const path = articlePath(url.searchParams.get("path"));
+            const path = readingPath(url.searchParams.get("path"));
             const records = await env.DB.prepare("SELECT " + columns + " FROM comments WHERE path=? AND status='approved' ORDER BY id")
                 .bind(path).all();
             return json({ comments: records.results });
@@ -173,17 +217,29 @@ async function handle(request, env, url) {
         if (request.method === "OPTIONS") {
             return new Response(null, { status: 204, headers: {
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type",
+                "Access-Control-Allow-Headers": origin === BLOG_ORIGIN ? "Content-Type, Authorization" : "Content-Type",
                 "Access-Control-Max-Age": "600",
             } });
         }
         onlyMethod(request, "POST");
-        return guestSubmission(request, env.DB);
+        return publishComment(request, env);
     }
-    if (["/admin", "/api/admin", "/api/moderate"].includes(url.pathname)) {
+    if (["/author", "/admin", "/api/admin", "/api/moderate"].includes(url.pathname)) {
+        const isAuthorRoute = url.pathname === "/author";
+        let path;
+        if (isAuthorRoute) {
+            onlyMethod(request, "GET");
+            const destination = request.headers.get("Sec-Fetch-Dest");
+            if (destination && destination !== "document") throw new RequestError(403, "请在文章页打开博主登录。");
+            path = articlePath(url.searchParams.get("path"));
+        }
         const who = request.headers.get("oai-authenticated-user-id")?.trim();
         const email = request.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
         if (!who || !email) {
+            if (isAuthorRoute) {
+                const returnPath = "/author?" + new URLSearchParams({ path });
+                return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?" + new URLSearchParams({ return_to: returnPath }) } });
+            }
             if (url.pathname === "/admin" && request.method === "GET") {
                 return new Response(null, { status: 302, headers: { Location: "/signin-with-chatgpt?return_to=/admin" } });
             }
@@ -191,6 +247,10 @@ async function handle(request, env, url) {
         }
         const owner = env.ADMIN_EMAIL?.trim().toLowerCase();
         if (!owner || owner !== email) throw new RequestError(403, "此页面仅对博主开放。");
+        if (isAuthorRoute) {
+            const token = await issueToken(env.AUTHOR_SIGNING_KEY, path);
+            return new Response(null, { status: 302, headers: { Location: BLOG_ORIGIN + path + "#author_token=" + token } });
+        }
         if (url.pathname === "/api/moderate") {
             onlyMethod(request, "POST");
             if (origin !== url.origin) throw new RequestError(403, "请从管理后台操作。");
@@ -223,6 +283,7 @@ export default {
         }
         response.headers.set("Cache-Control", "no-store");
         response.headers.set("X-Content-Type-Options", "nosniff");
+        if (url.pathname === "/author") response.headers.set("Referrer-Policy", "no-referrer");
         if (url.pathname === "/api/comments") {
             response.headers.set("Vary", "Origin");
             if (request.headers.get("Origin") === BLOG_ORIGIN) response.headers.set("Access-Control-Allow-Origin", BLOG_ORIGIN);

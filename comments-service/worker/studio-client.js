@@ -6,12 +6,20 @@ export const studioClient = String.raw`
   const kinds = { categories: '分类', tags: '标签' };
   const strings = ['title','description','body','date'];
   const library = { articles: [], categories: [], tags: [] };
+  const panel = $('articles-panel'), management = panel.dataset.layout === 'manage';
+  const lastArticleKey = 'jimmy-studio-last-article';
+  let ready = false, booting = false, catalogError = '';
   let article = null, edited = 0, saved = 0, saving = null, timer, busy = false, conflict = false, failed = false;
   let uploadMode = '', uploadSelection, receipts = {}, receiptRequest = null, termBusy = false;
   function node(tag, text) {
     const e = document.createElement(tag); if (text != null) e.textContent = text; return e;
   }
-  function notice(message = '') { $('notice').textContent = message; }
+  function notice(message = '') {
+    $('notice').textContent = message;
+    if (management && panel.dataset.pane === 'overview') {
+      document.dispatchEvent(new CustomEvent('studio:overview-notice', {detail:{message}}));
+    }
+  }
   function articleURL(id = article.id) { return endpoint + '/articles/' + encodeURIComponent(id); }
   async function request(path, method = 'GET', data) {
     const options = { method, credentials:'same-origin', cache:'no-store' };
@@ -35,11 +43,12 @@ export const studioClient = String.raw`
   function setLock(value) {
     busy = value;
     $('fields').disabled = value;
-    $('new').disabled = $('manage').disabled = $('publish').disabled = $('delete-article').disabled = value;
+    $('new').disabled = $('manage').disabled = value || !ready;
+    $('publish').disabled = $('delete-article').disabled = value || !article;
     $('copy').disabled = $('discard').disabled = value;
     for (const button of $('posts').querySelectorAll('button')) button.disabled = value;
     for (const field of $('term-dialog').querySelectorAll('input, button')) field.disabled = value;
-    updateSave();
+    emitCatalog(); updateSave();
   }
   async function exclusive(task, report = notice) {
     if (busy) return;
@@ -49,33 +58,77 @@ export const studioClient = String.raw`
     catch (error) { report(error.message); }
     finally { setLock(false); }
   }
-  function articleSummary(row) {
+  function articleSummary(row, recentlySaved = false) {
     const idx = library.articles.findIndex(item => item.id === row.id);
-    const summary = {id:row.id, title:row.title, date:row.date, revision:row.revision, publishedRevision:row.publishedRevision};
-    if (idx >= 0) library.articles[idx] = summary; else library.articles.unshift(summary);
+    const summary = {
+      id:row.id, title:row.title, date:row.date, revision:row.revision, publishedRevision:row.publishedRevision,
+      description:typeof row.description === 'string' ? row.description : '', categories:categoryNames(row)
+    };
+    if (idx < 0) library.articles.unshift(summary);
+    else if (recentlySaved && idx > 0) {
+      library.articles.splice(idx,1);
+      library.articles.unshift(summary);
+    } else library.articles[idx] = summary;
+  }
+  function categoryNames(row) {
+    return Array.isArray(row.categories) ? row.categories.filter(name=>typeof name === 'string') : [];
+  }
+  function liveReceipt(row) {
+    const receipt = receipts[row.id];
+    return row.publishedRevision > 0 && !receipt?.deleted && Number.isSafeInteger(receipt?.revision) && receipt.revision >= row.publishedRevision;
   }
   function statusOf(row) {
     if (!row.publishedRevision) return '草稿';
     if (row.revision > row.publishedRevision) return '有未发布修改';
-    if ((receipts[row.id]?.revision || 0) >= row.publishedRevision) return '已上线';
+    if (liveReceipt(row)) return '已上线';
     return '等待上线';
+  }
+  function emitCatalog() {
+    const detail = {
+      articles:library.articles.map(row=>({
+        id:row.id,title:row.title,date:row.date,revision:row.revision,publishedRevision:row.publishedRevision,
+        categories:categoryNames(row),description:typeof row.description === 'string' ? row.description : '',status:statusOf(row)
+      })),
+      categories:[...library.categories], tags:[...library.tags], ready, busy:busy || booting, error:catalogError
+    };
+    document.dispatchEvent(new CustomEvent('studio:library',{detail}));
+  }
+  function visibleRows() {
+    const search = ($('library-search')?.value || '').normalize('NFKC').trim().toLocaleLowerCase('zh-CN');
+    const filter = $('library-filter')?.value || 'all';
+    return library.articles.filter(row => {
+      const label = (row.title || '无标题草稿').normalize('NFKC').toLocaleLowerCase('zh-CN');
+      if (search && !label.includes(search)) return false;
+      if (filter === 'draft') return !row.publishedRevision;
+      if (filter === 'published') return row.publishedRevision > 0;
+      if (filter === 'dirty') return row.publishedRevision > 0 && row.revision > row.publishedRevision;
+      return true;
+    });
   }
   function libraryUI() {
     const items = document.createDocumentFragment();
-    for (const row of library.articles) {
+    const rows = visibleRows();
+    for (const row of rows) {
       const li = node('li'), button = node('button');
-      button.append(node('span',row.title || '无标题草稿'),node('small',statusOf(row) + (row.date ? '　' + row.date : '')));
+      button.title = row.title || '无标题草稿'; button.dataset.status = statusOf(row);
+      button.append(node('span',button.title),node('small',button.dataset.status + (row.date ? '　' + row.date : '')));
       button.disabled = busy;
       if (row.id === article?.id) button.setAttribute('aria-current','true');
-      button.addEventListener('click', () => { if (row.id !== article?.id) exclusive(async () => {await flush(); await open(row.id);}); });
+      button.addEventListener('click', () => chooseArticle(row.id));
       li.append(button); items.append(li);
     }
     $('posts').replaceChildren(items);
+    const empty = $('library-empty');
+    if (empty) {
+      empty.hidden = !ready || rows.length > 0;
+      empty.textContent = library.articles.length ? '没有匹配的文章。' : '还没有文章。';
+    }
+    emitCatalog();
   }
   function publicationUI() {
     if (!article) return;
     const rev = article.publishedRevision || 0;
-    const verified = rev > 0 && (receipts[article.id]?.revision || 0) >= rev;
+    const verified = liveReceipt(article);
     $('pub-state').textContent = rev === 0 ? '草稿仅你可见。' : verified
       ? (article.revision > rev || edited !== saved ? '上次发布的版本已上线，当前修改仍是草稿。' : '这篇文章已上线。')
       : '已提交发布，正在等待博客同步。通常约十分钟开始同步，部署可能需要更久。';
@@ -101,7 +154,12 @@ export const studioClient = String.raw`
     $('retry').hidden = !failed || conflict;
     $('retry').disabled = busy;
     if (!article) return;
+    $('save').dataset.state = conflict || failed ? 'error' : saving ? 'saving' : edited !== saved ? 'dirty' : 'saved';
     $('save').textContent = conflict ? '草稿版本冲突' : failed ? '云端保存失败' : saving ? '正在保存…' : edited !== saved ? '有待保存的改动' : '草稿已保存到云端';
+    if ($('editor-date')) {
+      $('editor-date').textContent = $('date').value;
+      $('editor-date').dateTime = $('date').value;
+    }
     publicationUI();
   }
   function payload() {
@@ -134,7 +192,7 @@ export const studioClient = String.raw`
         article.revision = remote.revision;
         article.publishedRevision = remote.publishedRevision;
         saved = version;
-        articleSummary(remote); libraryUI();
+        articleSummary(remote,true); libraryUI();
         notice();
       } catch (e) { failed = true; throw e; }
       finally {
@@ -151,6 +209,7 @@ export const studioClient = String.raw`
   async function flush() {
     clearTimeout(timer);
     if (saving) await saving;
+    if (conflict) throw Error('请先处理草稿版本冲突。');
     while (article && saved !== edited) await save();
   }
   function assetURL(value) {
@@ -172,8 +231,45 @@ export const studioClient = String.raw`
     document.querySelector('.shelf').classList.remove('expanded');
     $('toggle-list').setAttribute('aria-expanded','false'); $('toggle-list').textContent = '展开目录';
   }
+  function lastArticle() {
+    try { return sessionStorage.getItem(lastArticleKey); } catch { return null; }
+  }
+  function rememberArticle(id) {
+    try { if (id) sessionStorage.setItem(lastArticleKey,id); } catch {}
+  }
+  function recordSelection(id) {
+    const url = new URL(location.href);
+    if (id) url.searchParams.set('article',id); else url.searchParams.delete('article');
+    if (url.href !== location.href) history.replaceState(history.state,'',url.href);
+    updateLayoutLink();
+  }
+  function updateLayoutLink() {
+    const link = $('switch-layout');
+    if (!link) return;
+    const destination = new URL(link.href,location.href);
+    destination.searchParams.delete('article');
+    if (destination.searchParams.get('layout') === 'write') {
+      const id = article?.id || lastArticle();
+      if (library.articles.some(row=>row.id === id)) destination.searchParams.set('article',id);
+    }
+    destination.hash = location.hash;
+    link.href = destination.href;
+  }
+  function focusMode(active) {
+    const button = $('focus-mode');
+    if (!button) return;
+    panel.classList.toggle('is-focused',active);
+    button.setAttribute('aria-pressed',String(active));
+    button.setAttribute('aria-label',active ? '退出专注模式' : '进入专注模式');
+    button.title = active ? '退出专注模式' : '进入专注模式';
+  }
+  function setPane(pane) {
+    panel.dataset.pane = pane;
+    if (pane === 'overview') focusMode(false);
+  }
   function show(row) {
     article = row;
+    setPane('editor'); rememberArticle(row.id); recordSelection(row.id);
     for (const key of Object.keys(kinds)) article[key] = row[key] || [];
     for (const key of strings) $(key).value = row[key] || '';
     clearTimeout(timer); saved = edited = 0; conflict = failed = false;
@@ -181,10 +277,19 @@ export const studioClient = String.raw`
     articleSummary(row); libraryUI(); showTerms(); coverUI(); count(); mode(false); updateSave(); collapseList();
   }
   async function open(id) { show((await request(articleURL(id))).article); }
+  function chooseArticle(id) {
+    if (!ready || booting || !library.articles.some(row => row.id === id)) return;
+    if (id === article?.id && panel.dataset.pane === 'editor') { collapseList(); return; }
+    exclusive(async () => {
+      await flush(); await open(id);
+      if (management) requestAnimationFrame(() => $('title').focus());
+    });
+  }
   async function create() { return (await request(endpoint + '/articles','POST',{})).article; }
   function clearEditor() {
     clearTimeout(timer);
     article = null;
+    setPane(management ? 'overview' : 'editor'); recordSelection(null); focusMode(false);
     saved = edited = 0;
     conflict = failed = false;
     $('editor').reset();
@@ -226,12 +331,12 @@ export const studioClient = String.raw`
       const done = result.wasPublished
         ? '《' + title + '》已从写作室删除，公开页面将在博客同步后下线。'
         : '已删除草稿《' + title + '》。';
-      if (library.articles.length) {
+      if (!management && library.articles.length) {
         try { await open(library.articles[0].id); }
         catch { notice(done + '请从目录打开下一篇文章。'); return; }
       }
       notice(done);
-      requestAnimationFrame(() => $('new').focus());
+      requestAnimationFrame(() => (management ? $('studio-overview') : $('new'))?.focus());
     });
   }
   function deleteTerm(kind, name) {
@@ -297,7 +402,7 @@ export const studioClient = String.raw`
         const result = await request(endpoint+'/terms','POST',{kind,name});
         for (const key of Object.keys(kinds)) library[key]=result[key];
         if (!manager && article?.id === owner && !article[kind].includes(name)) {article[kind].push(name); touch();}
-        input.value=''; notice(); $('term-status').textContent = '已添加'+kinds[kind]+'「'+name+'」。'; showTerms();
+        input.value=''; notice(); $('term-status').textContent = '已添加'+kinds[kind]+'「'+name+'」。'; showTerms(); emitCatalog();
       } catch(e) { if (manager) $('term-status').textContent = e.message; else notice(e.message); }
       finally {termBusy=false; add.disabled=false;}
     }
@@ -357,7 +462,7 @@ export const studioClient = String.raw`
   $('edit-mode').onclick=()=>mode(false); $('preview-mode').onclick=()=>mode(true);
   $('insert-img').onclick=()=>chooseFile('body'); $('cover').onclick=()=>chooseFile('cover');
   $('remove-cover').onclick=()=>{article.cover='';coverUI();touch();};
-  $('new').onclick=()=>exclusive(async()=>{await flush();show(await create());requestAnimationFrame(()=>$('title').focus());});
+  $('new').onclick=()=>{if(ready && !booting) exclusive(async()=>{await flush();show(await create());requestAnimationFrame(()=>$('title').focus());});};
   $('delete-article').onclick=deleteArticle;
   $('publish').onclick=()=>exclusive(async()=>{
     if(!$('title').value.trim() || !$('body').value.trim()) throw Error('请先填写文章标题和正文，再发布。');
@@ -395,8 +500,39 @@ export const studioClient = String.raw`
   };
   $('manage').onclick=()=>{$('term-status').textContent='';showTerms();$('term-dialog').showModal();};
   $('close-terms').onclick=()=>$('term-dialog').close();
+  $('library-search')?.addEventListener('input',libraryUI);
+  $('library-filter')?.addEventListener('change',libraryUI);
+  $('focus-mode')?.addEventListener('click',()=>{
+    focusMode(!panel.classList.contains('is-focused'));
+  });
+  $('return-overview')?.addEventListener('click',()=>exclusive(async()=>{
+    await flush();
+    Object.assign(library,await request(endpoint));
+    clearEditor();
+    requestAnimationFrame(()=>$('studio-overview')?.focus());
+  }));
+  document.addEventListener('studio:open-article',e=>chooseArticle(e.detail?.id));
+  document.addEventListener('studio:new-article',()=>{if(ready&&!booting)$('new').click();});
+  document.addEventListener('studio:manage-terms',()=>{if(ready&&!booting&&!busy)$('manage').click();});
+  document.addEventListener('studio:request-library',emitCatalog);
+  document.addEventListener('studio:retry-library',()=>{if(catalogError&&!booting&&!busy)boot();});
+  window.addEventListener('hashchange',updateLayoutLink);
+  updateLayoutLink();
+  $('switch-layout')?.addEventListener('click',event=>{
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    exclusive(async()=>{
+      await flush();
+      updateLayoutLink();
+      location.assign($('switch-layout').href);
+    },message=>{
+      if (article && panel.hidden) location.hash='#articles';
+      notice(message);
+    });
+  });
   document.addEventListener('keydown',e=>{
     if(!$('articles-panel').hidden && (e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();exclusive(flush);}
+    if(e.key==='Escape' && !$('term-dialog').open && panel.classList.contains('is-focused')) focusMode(false);
   });
   window.addEventListener('beforeunload',e=>{if(saved!==edited || saving || termBusy){e.preventDefault();e.returnValue='';}});
   window.addEventListener('online',()=>{if(failed&&!conflict&&!busy)exclusive(flush);checkReceipt();});
@@ -404,16 +540,27 @@ export const studioClient = String.raw`
     if(document.hidden && !busy && article && edited!==saved && !conflict)flush().catch(e=>notice(e.message));
     if(!document.hidden)checkReceipt();
   });
-  setInterval(()=>{if(!document.hidden && article?.publishedRevision && statusOf(article)!=='已上线')checkReceipt();},60000);
+  setInterval(()=>{if(!document.hidden && library.articles.some(row=>row.publishedRevision && !liveReceipt(row)))checkReceipt();},60000);
   async function boot() {
+    if (booting || busy || termBusy) return;
+    booting=true; catalogError=''; setLock(true);
     $('boot-retry').hidden=true; notice();
     try {
+      await flush();
       Object.assign(library,await request(endpoint));libraryUI();showTerms();
-      if(library.articles.length) await open(library.articles[0].id);
-      else $('intro-text').textContent='点击「写文章」开始第一篇草稿。';
-      $('new').disabled=$('manage').disabled=false;
+      ready=true;
+      const requested=new URL(location.href).searchParams.get('article');
+      const selected=library.articles.find(row=>row.id===requested);
+      const next=selected || (!management && (library.articles.find(row=>row.id===lastArticle()) || library.articles[0]));
+      if(next) await open(next.id);
+      else clearEditor();
+      updateLayoutLink();
       checkReceipt();
-    } catch(e) {notice(e.message);$('boot-retry').hidden=false;$('intro-text').textContent='暂时无法打开写作室。';}
+    } catch(e) {
+      catalogError=e.message;notice(e.message);$('boot-retry').hidden=false;$('intro-text').textContent='暂时无法打开写作室。';
+    } finally {
+      booting=false; setLock(false); libraryUI();
+    }
   }
   $('boot-retry').onclick=boot;
   $('signin').onclick=()=>location.reload();

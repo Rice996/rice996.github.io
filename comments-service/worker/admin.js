@@ -189,6 +189,12 @@ export const commentsClient = String.raw`
     }
 
     reload.addEventListener('click', refresh);
+    window.addEventListener('beforeunload', event => {
+      if ([...drafts.values()].some(body => body.trim())) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
     signin.addEventListener('click', () => location.reload());
     document.addEventListener('studio:open-comments', async () => {
       await refresh();

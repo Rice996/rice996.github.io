@@ -27,7 +27,18 @@ function authResponse(body, status, headers = {}) {
 }
 
 export function ownerReturnPath(value) {
-    if (value === "/studio#comments") return value;
+    if (typeof value === "string" && value.length <= 4096 && /^\/studio(?:[?#]|$)/.test(value)) {
+        const requested = new URL(value, "https://local.invalid");
+        const params = new URLSearchParams();
+        const layout = requested.searchParams.get("layout");
+        const article = requested.searchParams.get("article");
+        if (layout === "write" || layout === "manage") params.set("layout", layout);
+        if (article && article.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article)) {
+            params.set("article", article);
+        }
+        const hash = /^#(?:comments|comment-[0-9]+)$/.test(requested.hash) ? requested.hash : "";
+        return "/studio" + (params.size ? "?" + params : "") + hash;
+    }
     if (typeof value !== "string" || value.length > 4096 || !value.startsWith("/author?")) return "/studio";
     const target = new URL(value,"https://local.invalid");
     if (target.hash || [...target.searchParams.keys()].join(",") !== "path") return "/studio";

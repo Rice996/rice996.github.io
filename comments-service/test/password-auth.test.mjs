@@ -128,6 +128,9 @@ test("password login rotates hashed sessions; signout revokes only the current s
 
 test("return destinations stay on the studio and article-author routes",()=>{
     assert.equal(ownerReturnPath("/studio#comments"),"/studio#comments");
+    assert.equal(ownerReturnPath("/studio?layout=manage&article=welcome"),"/studio?layout=manage&article=welcome");
+    assert.equal(ownerReturnPath("/studio?layout=write#comments"),"/studio?layout=write#comments");
+    assert.equal(ownerReturnPath("/studio?layout=https://example.net&article=../oops"),"/studio");
     const valid="/author?"+new URLSearchParams({path:"/p/"+encodeURIComponent("随笔")+"/"});
     assert.equal(ownerReturnPath(valid),valid);
     for(const value of ["//evil.example","https://evil.example","/admin","/studio?next=//evil.example","/author?path=//evil.example",

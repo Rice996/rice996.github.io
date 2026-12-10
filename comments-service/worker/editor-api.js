@@ -356,9 +356,11 @@ export async function handleStudio(request, env, url) {
     if (route === "" && method === "GET") {
         await cleanDeletedImages(env);
         const { results } = await db.prepare(`SELECT d.id,json_extract(d.doc,'$.title') AS title,
+            json_extract(d.doc,'$.description') AS description,json_extract(d.doc,'$.categories') AS categories,
             json_extract(d.doc,'$.date') AS date,d.revision,COALESCE(p.revision,0) AS publishedRevision
             ${articleJoin} ORDER BY d.updated_at DESC,d.id`).all();
-        return Response.json({ articles: results, ...await allTerms(db) });
+        const articles = results.map(row => ({ ...row, categories: JSON.parse(row.categories ?? "[]") }));
+        return Response.json({ articles, ...await allTerms(db) });
     }
     if (route === "/articles" && method === "POST") {
         const fields = await readFields(request);

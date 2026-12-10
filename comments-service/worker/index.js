@@ -1,5 +1,5 @@
 import { renderStudio } from "./studio.js";
-import { getOwnerSession, handlePasswordAuth } from "./password-auth.js";
+import { getOwnerSession, handlePasswordAuth, ownerReturnPath } from "./password-auth.js";
 import { handlePublications, handleStudio } from "./editor-api.js";
 import { readFields, RequestError } from "./http.js";
 
@@ -229,8 +229,10 @@ async function handle(request, env, url) {
         }
         if (!authenticated) {
             if (request.method === "GET" && (isAuthorRoute || url.pathname === "/studio" || url.pathname === "/admin")) {
-                const returnTo = isAuthorRoute ? "/author?" + new URLSearchParams({ path }) :
-                    (passwordMode && url.pathname === "/admin" ? "/studio#comments" : url.pathname);
+                let returnTo = url.pathname;
+                if (isAuthorRoute) returnTo = "/author?" + new URLSearchParams({ path });
+                if (url.pathname === "/studio") returnTo = ownerReturnPath(url.pathname + url.search);
+                if (url.pathname === "/admin" && passwordMode) returnTo = "/studio#comments";
                 const login = passwordMode ? "/auth/login" : "/signin-with-chatgpt";
                 return new Response(null, { status: 302, headers: { Location: login + "?" + new URLSearchParams({ return_to: returnTo }) } });
             }
@@ -242,7 +244,8 @@ async function handle(request, env, url) {
         }
         if (url.pathname === "/studio") {
             onlyMethod(request, "GET");
-            return html(renderStudio({ logout: passwordMode }), true);
+            const layout = url.searchParams.get("layout") === "manage" ? "manage" : "write";
+            return html(renderStudio({ logout: passwordMode, layout }), true);
         }
         if (isAuthorRoute) {
             const token = await issueToken(env.AUTHOR_SIGNING_KEY, path);

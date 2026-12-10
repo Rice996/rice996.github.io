@@ -1,12 +1,12 @@
-# 个人博客
+# Jimmy 的博客
 
-这个中文博客使用 Hugo 和 Stack 主题。默认分支上的改动会通过 GitHub Actions 自动发布到 GitHub Pages。
+在 GitHub 网页上就能写文章和上传照片。每篇文章有自己的文件夹，正文叫 `index.md`，配图也放在这个文件夹里。[打开博客](https://rice996.github.io/)
 
-## 在 GitHub 上写文章
+## 写一篇文章
 
-1. 在仓库首页打开 `content/post`，选择 **Add file → Create new file**。
-2. 在文件名栏输入 `reading-notes/index.md`。每篇文章使用不同的目录名，可以用英文和连字符。
-3. 粘贴下面的内容，将标题、日期和正文换成自己的。也可以参照[《开站说明》的源文件](content/post/welcome/index.md)。
+1. 登录 GitHub，打开[文章目录](content/post)，点击 **Add file → Create new file**。
+2. 在文件名栏输入 `reading-notes/index.md`，斜杠会创建文件夹。下次写新文章时，换一个目录名，例如 `weekend-walk/index.md`。
+3. 把下面整段复制到编辑区，保留上下两行 `---`，把标题、日期和正文换成自己的。日期填实际发表时间。
 
    ```markdown
    ---
@@ -16,15 +16,32 @@
      - 随笔
    ---
 
-   在这里写正文。
+   今天读到的一段话，让我想起……
+
+   ## 想记下来的事
+
+   在这里继续写。空一行就能另起一段。
    ```
 
-4. 点击 **Commit changes**，提交到默认分支。在 **Actions → Build and deploy** 看到绿色对勾后，刷新博客就能看到文章。图片可以与这篇文章的 `index.md` 放在同一目录，在正文中用 `![照片说明](photo.jpg)` 引用。
+4. 点击 **Commit changes**，提交到默认分支。等 **Actions → Build and deploy** 的这次运行出现绿色对勾，刷新博客即可阅读。以后修改文章，打开它的 `index.md`，点铅笔图标编辑，再提交一次即可。
 
-## 网站设置
+## 给这篇文章加照片
 
-- **发布**：在 **Settings → Pages → Source** 选择 **GitHub Actions**。工作流会自动使用 GitHub Pages 提供的网址。
-- **站名**：发布时默认使用「GitHub 用户名的博客」。要自定义，在 **Settings → Secrets and variables → Actions → Variables** 中添加仓库变量 `BLOG_TITLE`，然后重新运行发布工作流。
-- **简介**：在 `config/_default/params.toml` 中修改 `sidebar.subtitle`。
+1. 在 GitHub 进入刚创建的 `content/post/reading-notes/` 文件夹，应能看到 `index.md`。
+2. 点击 **Add file → Upload files**，选择电脑上的图片，例如 `window.jpg`，然后点击 **Commit changes**。图片和 `index.md` 应并排显示。
+3. 编辑 `index.md`，在正文想显示照片的位置单独写一行：
+
+   ```markdown
+   ![窗边的书和台灯](window.jpg)
+   ```
+
+   方括号里写照片说明，圆括号里写实际文件名。文件名区分大小写，包括扩展名，例如上传的是 `window.JPG`，这里也要写 `window.JPG`。
+
+4. 如果还想让它成为首页文章卡片的封面，在文首两条 `---` 之间另加一行 `image: "window.jpg"`。提交后，等待同一个发布流程完成。
+
+## 改站名和简介
+
+- 当前站名为 **Jimmy**。平时修改[站点配置](config/_default/config.toml)中的 `title` 即可。如果仓库设置中另设了 Actions 变量 `BLOG_TITLE`，发布时会优先采用变量值。
+- 首页简介放在[主题配置](config/_default/params.toml)的 `sidebar.subtitle`。
 
 建站使用 [Stack 官方模板](https://github.com/CaiJimmy/hugo-theme-stack-starter) 和 [Hugo Theme Stack](https://github.com/CaiJimmy/hugo-theme-stack)。

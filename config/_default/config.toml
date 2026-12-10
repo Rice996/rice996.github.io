@@ -1,7 +1,7 @@
 # GitHub Pages 构建时会传入实际发布地址。
 baseURL = "https://rice996.github.io/"
 locale = "zh"
-title = "Rice996的博客"
+title = "Jimmy"
 defaultContentLanguage = "zh"
 hasCJKLanguage = true
 timeZone = "Asia/Shanghai"

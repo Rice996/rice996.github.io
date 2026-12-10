@@ -20,7 +20,7 @@ SortBy              = "default"
 [sidebar]
     emoji    = "🍥"
     subtitle = "记录想法与心得"
-    avatar   = "img/avatar.png"
+    avatar   = "img/jimmy.jpg"
 
 [article]
     headingAnchor = false

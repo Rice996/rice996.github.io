@@ -78,8 +78,11 @@ jobs:
             hugo-
       - name: Build the site
         env:
-          HUGO_TITLE: ${{ vars.BLOG_TITLE || format('{0}的博客', github.repository_owner) }}
+          BLOG_TITLE: ${{ vars.BLOG_TITLE }}
         run: |
+          if [[ -n "$BLOG_TITLE" ]]; then
+            export HUGO_TITLE="$BLOG_TITLE"
+          fi
           hugo \
             --gc \
             --minify \
